@@ -1,0 +1,7 @@
+;; This file lets us present this repo as a Guix channel.
+
+(channel
+ (version 0)
+ (news-file ".guix/news.txt")
+ (url "https://codeberg.org/fishinthecalculator/partisan.git")
+ (directory ".guix/modules"))  ;look for package modules under .guix/modules

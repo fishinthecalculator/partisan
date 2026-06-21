@@ -1,0 +1,9 @@
+;;; SPDX-License-Identifier: GPL-3.0-or-later
+;; This is the list of OpenPGP keys currently authorized to sign commits in
+;; this repository.
+
+(authorizations
+ (version 0)               ;current file format version
+
+ (("50E1 7BE0 D210 C883 D675  3150 4A3D 07EF D05C 4045"
+   (name "giacomo"))))
