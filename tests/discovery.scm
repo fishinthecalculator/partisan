@@ -5,6 +5,7 @@
   #:use-module (partisan discovery)
   #:use-module (ice-9 ftw)
   #:use-module (srfi srfi-1)
+  #:use-module (srfi srfi-26)
   #:use-module (srfi srfi-64))
 
 ;;; Some of this code has been adapted from Guix test/discovery.scm.
@@ -51,6 +52,12 @@
                     (lambda (file stat result) result)
                     (lambda (file stat errno result) result)
                     #t path))
+
+(define (record-warning file exception warnings)
+  ;; Allows to write outside static scope.
+  (variable-set! warnings
+                 (cons (cons file exception)
+                       (variable-ref warnings))))
 
 (define %types-directory
   (string-append %fixture-root "/partisan/types"))
@@ -126,6 +133,38 @@
     ;; %fixture-root/partisan/types.
     (any (lambda (file) (string-suffix? "/laura-palmer.scm" file))
          (scheme-files %maddy-ferguson-path))))
+
+(test-group "all-modules"
+  (define warned (make-variable '()))
+
+  (define modules-from-pair
+    (all-modules `((,%fixture-root . "partisan/types"))
+                 #:warn (cut record-warning <> <> warned)))
+
+  (test-assert "module names are sound"
+    (and (find (lambda (module)
+                 (equal? (module-name module) '(partisan types laura-palmer)))
+               modules-from-pair)
+         (find (lambda (module)
+                 (equal? (module-name module) '(partisan types sub dale-cooper)))
+               modules-from-pair)))
+
+  (test-assert "a module that raises on load raises a warning and is skipped"
+    (and (not (find (lambda (module)
+                      (equal? (module-name module) '(partisan types broken)))
+                    modules-from-pair))
+         (find (lambda (entry) (string=? (car entry) %broken-path))
+               (variable-ref warned))))
+
+  (test-assert "warnings are catched"
+    ;; By passing all-modules the types directory itself, the module
+    ;; name for laura-palmer.scm is just (laura-palmer).  resolve-interface
+    ;; won't find (laura-palmer), so a warning will be raised.
+    (let ((warnings (make-variable '())))
+      (all-modules (list %types-directory)
+                   #:warn (cut record-warning <> <> warnings))
+      (find (lambda (entry) (string=? (car entry) %laura-palmer-path))
+            (variable-ref warnings)))))
 
 (test-end "discovery")
 
