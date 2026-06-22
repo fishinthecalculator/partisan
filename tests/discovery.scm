@@ -1,0 +1,138 @@
+;;; SPDX-License-Identifier: GPL-3.0-or-later
+;;; Copyright © 2026 Giacomo Leidi <therewasa@fishinthecalculator.me>
+
+(define-module (tests discovery)
+  #:use-module (partisan discovery)
+  #:use-module (ice-9 ftw)
+  #:use-module (srfi srfi-1)
+  #:use-module (srfi srfi-64))
+
+;;; Some of this code has been adapted from Guix test/discovery.scm.
+;;; Check out the original, it's remarkable.
+
+;;; These tests are based on a temporary tree shaped like follows:
+;;;
+;;;   <root>/partisan/types/laura-palmer.scm    ; laura-palmer-record
+;;;   <root>/partisan/types/maddy-ferguson      ; symlink to <root>/partisan/types
+;;;   <root>/partisan/types/sub/dale-cooper.scm ; dale-cooper-record
+;;;   <root>/partisan/types/mike.scm            ; shared-record
+;;;   <root>/partisan/types/leland-palmer.scm   ; re-exports shared-record
+;;;   <root>/partisan/types/unbound.scm         ; exports an undefined name
+;;;   <root>/partisan/types/broken.scm          ; raises on load
+;;;   <root>/partisan/types/notes.txt           ; non-Scheme, must be ignored
+
+(define %fixture-root (mkdtemp "/tmp/partisan-discovery-test-XXXXXX"))
+
+(define (make-directory-recursive name)
+  (unless (file-exists? name)
+    (let ((parent (dirname name)))
+      (unless (or (string=? parent name) (string=? parent "/"))
+        (make-directory-recursive parent)))
+    (mkdir name)))
+
+(define (write-fixture-file relative content)
+  (let ((fixture-file (string-append %fixture-root "/" relative)))
+    (make-directory-recursive (dirname fixture-file))
+    (call-with-output-file fixture-file
+      (lambda (port) (display content port)))
+    fixture-file))
+
+(define (make-fixture-symlink relative relative-target)
+  (let ((fixture-symlink (string-append %fixture-root "/" relative))
+        (target (string-append %fixture-root "/" relative-target)))
+    (symlink target fixture-symlink)
+    fixture-symlink))
+
+(define (delete-tree path)
+  (file-system-fold (const #t)
+                    (lambda (file stat result) (delete-file file) result)
+                    (lambda (directory stat result) result)
+                    (lambda (directory stat result) (rmdir directory) result)
+                    (lambda (file stat result) result)
+                    (lambda (file stat errno result) result)
+                    #t path))
+
+(define %types-directory
+  (string-append %fixture-root "/partisan/types"))
+
+(define %laura-palmer-path
+  (write-fixture-file
+   "partisan/types/laura-palmer.scm"
+   "(define-module (partisan types laura-palmer) #:export (laura-palmer-record))
+(define laura-palmer-record '(laura-palmer))
+"))
+
+(define %maddy-ferguson-path
+  (make-fixture-symlink "partisan/maddy-ferguson" "partisan/types"))
+
+(define %dale-cooper-path
+  (write-fixture-file
+   "partisan/types/sub/dale-cooper.scm"
+   "(define-module (partisan types sub dale-cooper) #:export (dale-cooper-record))
+(define dale-cooper-record '(dale-cooper))
+"))
+
+(define %mike-path
+  (write-fixture-file
+   "partisan/types/mike.scm"
+   "(define-module (partisan types mike) #:export (shared-record))
+(define shared-record '(shared))
+"))
+
+(define %leland-palmer-path
+  (write-fixture-file
+   "partisan/types/leland-palmer.scm"
+   "(define-module (partisan types leland-palmer)
+  #:use-module (partisan types mike)
+  #:re-export (shared-record))
+"))
+
+(define %unbound-path
+  (write-fixture-file
+   "partisan/types/unbound.scm"
+   "(define-module (partisan types unbound) #:export (defined-export undefined-export))
+(define defined-export '(defined))
+"))
+
+(define %broken-path
+  (write-fixture-file
+   "partisan/types/broken.scm"
+   "(define-module (partisan types broken) #:export (anything))
+(define anything (this-symbol-is-not-defined-anywhere))
+"))
+
+(define %notes-path
+  (write-fixture-file "partisan/types/notes.txt"
+                      "This is not a Scheme file.\n"))
+
+(add-to-load-path %fixture-root)
+
+(test-begin "discovery")
+
+(test-group "scheme-files"
+  (test-equal "non existent directory returns the empty list"
+    '()
+    (scheme-files
+     (string-append %fixture-root "/the-giant")))
+
+  (test-equal "every Scheme file is returned, non Scheme files are ignored"
+    (sort (list %laura-palmer-path %dale-cooper-path %mike-path %leland-palmer-path
+                %unbound-path %broken-path)
+          string<?)
+    (sort (scheme-files %types-directory) string<?))
+
+  (test-assert "scheme-files recurses in symlinks to directories"
+    ;; %fixture-root/partisan/maddy-ferguson is a symlink to
+    ;; %fixture-root/partisan/types.
+    (any (lambda (file) (string-suffix? "/laura-palmer.scm" file))
+         (scheme-files %maddy-ferguson-path))))
+
+(test-end "discovery")
+
+(delete-tree %fixture-root)
+;; Dropping %fixture-root cleans the search path, but Guile keeps the loaded
+;; (partisan types laura-palmer) ... interfaces in its global module cache.
+;; If this test is executed in a long running runner, a later
+;; (resolve-interface '(partisan types laura-palmer)) would still return the
+;; cached interface even though the source file is gone.
+(set! %load-path (delete %fixture-root %load-path))
