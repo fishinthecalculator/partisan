@@ -3,14 +3,23 @@
 
 (define-module (partisan runtime)
   #:use-module (guix-lib guix records)
+  #:use-module (srfi srfi-1)
   #:export (runtime
             runtime?
             runtime-exec
             runtime-capture
             runtime-dry-run?
-            runtime-destroy?))
+            runtime-destroy?
 
-;;; Abstract the side effects of partisan operations.
+            mock-runtime
+
+            mock-state
+            mock-state?
+            mock-state-calls
+            mock-state-replay))
+
+;;; Runtime record type
+
 (define-record-type* <runtime> runtime
   make-runtime runtime?
 
@@ -42,3 +51,42 @@
   ;; procedures must consult it before issuing destructive commands.
   (destroy? runtime-destroy?
             (default #f)))
+
+;;; Mock runtime: records every command executed into a lists. For tests.
+
+(define-record-type* <mock-state> mock-state
+  make-mock-state mock-state?
+  (calls mock-state-calls
+         (default '())))
+
+(define (mock-state-calls-cons command state)
+  "Insert COMMAND at the top of the calls list of STATE."
+  (mock-state
+   (inherit state)
+   (calls (cons command (mock-state-calls state)))))
+
+(define (mock-state-replay state)
+  "Return the calls recorded into STATE in invocation order."
+  (reverse (mock-state-calls state)))
+
+(define* (mock-runtime state
+                       #:key (exec-returns (const 0))
+                       (capture-returns (lambda _ (values 0 "" ""))))
+  "Return a runtime record that records executed and captured commands into
+STATE.
+
+EXEC-RETURNS is a procedure that produces the exit code of each @code{exec}
+as an integer. It is called with a command represented as a list of strings as
+its first argument.  CAPTURE-RETURNS is a procedure called for each
+@code{capture} call, with the same argument as EXEC-RETURNS, and returns three
+values: @code{EXIT}, @code{STDOUT} and @code{STDERR}. Both default to: noop and
+return @code{0}."
+  (runtime
+   (exec
+    (lambda command
+      (mock-state-calls-cons command state)
+      (exec-returns command)))
+   (capture
+    (lambda command
+      (mock-state-calls-cons command state)
+      (capture-returns command)))))
