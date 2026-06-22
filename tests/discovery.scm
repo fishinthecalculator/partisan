@@ -3,6 +3,7 @@
 
 (define-module (tests discovery)
   #:use-module (partisan discovery)
+  #:use-module (ice-9 exceptions)
   #:use-module (ice-9 ftw)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-26)
@@ -58,6 +59,11 @@
   (variable-set! warnings
                  (cons (cons file exception)
                        (variable-ref warnings))))
+
+(define-exception-type &fake-error
+  &error
+  make-fake-error
+  fake-error?)
 
 (define %types-directory
   (string-append %fixture-root "/partisan/types"))
@@ -165,6 +171,51 @@
                    #:warn (cut record-warning <> <> warnings))
       (find (lambda (entry) (string=? (car entry) %laura-palmer-path))
             (variable-ref warnings)))))
+
+(test-group "fold-module-public-variables"
+  (define laura-palmer-interface
+    (resolve-interface '(partisan types laura-palmer)))
+  (define dale-cooper-interface
+    (resolve-interface '(partisan types sub dale-cooper)))
+  (define mike-interface
+    (resolve-interface '(partisan types mike)))
+  (define leland-palmer-interface
+    (resolve-interface '(partisan types leland-palmer)))
+  (define unbound-interface
+    (resolve-interface '(partisan types unbound)))
+
+  (test-equal "INIT is returned unchanged when MODULES is empty"
+    'initial
+    (fold-module-public-variables (lambda (value result)
+                                    (error "PROC must not be called"))
+                                  'initial
+                                  '()))
+
+  (test-assert "every exported value is visited"
+    (lset= equal?
+           (list '(laura-palmer) '(dale-cooper))
+           (fold-module-public-variables cons '()
+                                         (list laura-palmer-interface dale-cooper-interface))))
+
+  (test-equal "re-exported values are visited at most once"
+    (list '(shared))
+    (fold-module-public-variables cons '()
+                                  (list mike-interface leland-palmer-interface)))
+
+  (test-assert "unbound exported variables surface as #f, fold continues"
+    (let ((values (fold-module-public-variables cons '()
+                                                (list unbound-interface))))
+      (and (member '(defined) values)
+           (member #f values))))
+
+  (test-assert "exceptions raised by PROC propagates to the caller"
+    (guard (exception ((fake-error? exception) #t))
+      (fold-module-public-variables
+       (lambda (value result)
+         (raise-exception (make-fake-error)))
+       '()
+       (list laura-palmer-interface))
+      #f)))
 
 (test-end "discovery")
 

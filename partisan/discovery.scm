@@ -4,9 +4,11 @@
 (define-module (partisan discovery)
   #:use-module (ice-9 ftw)
   #:use-module (ice-9 match)
+  #:use-module (ice-9 vlist)
   #:use-module (srfi srfi-1)
   #:export (scheme-files
-            all-modules))
+            all-modules
+            fold-module-public-variables))
 
 ;;; This code has been adapted from Guix' guix/discovery.scm.
 ;;; Check out the original, it's remarkable.
@@ -61,3 +63,30 @@ skipped."
        ((root . sub-directory)
         (modules-under root (string-append root "/" sub-directory)))))
    path))
+
+(define (fold-module-public-variables proc init modules)
+  "Call (PROC VALUE RESULT) for every public binding of every module in
+MODULES, using INIT as the initial value of RESULT.  It is guaranteed to
+never traverse the same object twice.  Unbound exported variables are
+folded over as @code{#f}."
+  (let module-loop ((modules modules)
+                    (result init)
+                    (seen vlist-null))
+    (match modules
+      (() result)
+      ((module . rest-modules)
+       (let value-loop ((values
+                         (module-map (lambda (symbol variable)
+                                       (false-if-exception
+                                        (variable-ref variable)))
+                                     module))
+                        (result result)
+                        (seen seen))
+         (match values
+           (() (module-loop rest-modules result seen))
+           ((value . rest-values)
+            (if (vhash-assq value seen)
+                (value-loop rest-values result seen)
+                (value-loop rest-values
+                            (proc value result)
+                            (vhash-consq value #t seen))))))))))
