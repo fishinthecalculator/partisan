@@ -1,0 +1,101 @@
+;;; SPDX-License-Identifier: GPL-3.0-or-later
+
+(define-module (guix-partisan)
+  #:use-module (gnu packages autotools)
+  #:use-module (gnu packages bash)
+  #:use-module (gnu packages guile)
+  #:use-module (gnu packages guile-xyz)
+  #:use-module (gnu packages pkg-config)
+  #:use-module (gnu packages texinfo)
+  #:use-module (guix build-system gnu)
+  #:use-module (guix gexp)
+  #:use-module (guix git-download)
+  #:use-module ((guix licenses)
+                #:prefix license:)
+  #:use-module (guix packages)
+  #:use-module (guix utils)
+  #:use-module (guix-lib-guix-records)
+  #:use-module (srfi srfi-1))
+
+(define %source-dir
+  (dirname (dirname (current-source-directory))))
+
+;; From https://guix.gnu.org/en/blog/2023/from-development-environments-to-continuous-integrationthe-ultimate-guide-to-software-development-with-guix/
+(define vcs-file?
+  ;; Return true if the given file is under version control.
+  (or (git-predicate %source-dir)
+      (const #t)))                                ;not in a Git checkout
+
+(define partisan-git-source
+  (local-file "../.." "partisan-checkout"
+              #:recursive? #t
+              #:select? vcs-file?))
+
+(define-public partisan.git
+  (package
+   (name "partisan.git")
+   (version "0.0.0")
+   (source partisan-git-source)
+   (build-system gnu-build-system)
+   (arguments
+    (list
+     #:modules `(((guix build guile-build-system)
+                  #:select
+                  (target-guile-effective-version))
+                 ,@%default-gnu-modules)
+     #:phases
+     (with-imported-modules `((guix build guile-build-system)
+                              ,@%default-gnu-imported-modules)
+       #~(modify-phases %standard-phases
+           (replace 'install
+             (lambda _
+               (mkdir-p (string-append #$output "/bin"))
+               (install-file "./scripts/parti"
+                             (string-append #$output "/bin/"))))
+
+           (add-after 'install 'wrap-binaries
+             (lambda* (#:key inputs #:allow-other-keys)
+               (let* ((version (target-guile-effective-version))
+                      (site-ccache (string-append "/lib/guile/"
+                                                  version "/site-ccache"))
+                      (site (string-append "/share/guile/site/" version))
+                      (dep-path
+                       (lambda (env path)
+                         (list env ":" 'prefix
+                               (cons (string-append #$output path)
+                                     (map (lambda (input)
+                                            (string-append
+                                             (assoc-ref inputs input)
+                                             path))
+                                          (list "guile-arguments"
+                                                "guile-fibers"
+                                                "guile-json"
+                                                "guile-parted"
+                                                "guix-lib-guix-records.git"))))))
+                      (bin (string-append (ungexp output) "/bin/")))
+                 (wrap-program (string-append bin "parti")
+                   (dep-path "GUILE_LOAD_PATH" site)
+                   (dep-path "GUILE_LOAD_COMPILED_PATH" site-ccache)))))))))
+
+   (native-inputs
+    (list autoconf
+          automake
+          pkg-config
+          texinfo))
+   (inputs (list bash-minimal guile-3.0-latest))
+   (propagated-inputs
+    (list guile-arguments
+          guile-fibers
+          guile-json-4
+          guile-parted
+          guix-lib-guix-records.git))
+   (synopsis "Declarative fronted for libparted")
+   (description "This package provides a simple declarative DSL to describe
+disk layouts in Guile Scheme. It is able to apply the layouts to a system using
+@code{guile-parted} and to tell in advance what commands it will run on the
+system so that you can review them upfront.  It also includes facilities to
+derive layout definitions from running systems.")
+   (home-page "https://codeberg.org/fishinthecalculator/partisan")
+   (license license:gpl3+)))
+
+partisan.git

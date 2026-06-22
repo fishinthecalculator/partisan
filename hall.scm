@@ -1,0 +1,63 @@
+(hall-description
+ (name "partisan")
+ (prefix "")
+ (postfix "")
+ (version "0.0.0")
+ (author "Giacomo Leidi")
+ (email "therewasa@fishinthecalculator.me")
+ (copyright (2026))
+ (synopsis "Declarative fronted for libparted")
+ (description
+  "This package provides a simple declarative DSL to describe\ndisk layouts in Guile Scheme. It is able to apply the layouts to a system using\n@code{guile-parted} and to tell in advance what commands it will run on the\nsystem so that you can review them upfront.  It also includes facilities to\nderive layout definitions from running systems.")
+ (home-page "https://codeberg.org/fishinthecalculator/partisan")
+ (license gpl3+)
+ (dependencies
+  (("guile-parted" (parted))
+   ("guile-arguments" (arguments))
+   ("guile-fibers" (fibers))
+   ("guile-json" (json))))
+ (build-dependencies ())
+ (target-dependencies ())
+ (skip (".envrc"
+        ".direnv"
+        "doc/html"
+        "doc/info"
+        ".*release.scm"
+        ".gitignore"
+        ".*\\.go$"
+        ".*\\.sin$"
+        ".*\\.sed$"
+        ".*\\.log$"
+        ".*\\.trs$"
+        ".*\\.header$"
+        ".*\\.template$"
+        "m4"
+        "scripts/hall_refresh.sh"
+        "Rules-quot"
+        "po/Makevars"
+        "po/Makefile.in.in"
+        "configure.ac"))
+ (features
+  ((guix #f)
+   (use-guix-specs-for-dependencies #t)
+   (native-language-support #f)
+   (licensing #t)))
+ (files (libraries
+         ((directory
+           "partisan"
+           ((scheme-file "discovery") (scheme-file "runtime")))))
+        (tests ((directory "tests" ((scheme-file "discovery")))))
+        (programs ((directory "scripts" ((in-file "parti")))))
+        (documentation ((markdown-file "README") (text-file "COPYING")))
+        (infrastructure
+         ((in-file "pre-inst-env")
+          (scheme-file "guix")
+          (text-file ".guix-channel")
+          (text-file ".guix-authorizations")
+          (scheme-file "hall")
+          (scheme-file "manifest")
+          (directory
+           ".guix"
+           ((directory "modules" ((scheme-file "guix-partisan")))))
+          (automake-file "Makefile")
+          (directory "build-aux" ((scheme-file "test-driver")))))))
