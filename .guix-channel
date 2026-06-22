@@ -4,4 +4,10 @@
  (version 0)
  (news-file ".guix/news.txt")
  (url "https://codeberg.org/fishinthecalculator/partisan.git")
- (directory ".guix/modules"))  ;look for package modules under .guix/modules
+ (directory ".guix/modules")  ;look for package modules under .guix/modules
+ (dependencies
+  ;; For (guix-records)
+  (channel
+   (name guix-records)
+   (url "https://codeberg.org/fishinthecalculator/guix-records")
+   (branch "main"))))
