@@ -2,8 +2,14 @@
 ;;; Copyright © 2026 Giacomo Leidi <therewasa@fishinthecalculator.me>
 
 (define-module (partisan runtime)
+  #:use-module (partisan utils)
   #:use-module (guix-lib guix records)
+  #:use-module (fibers)
+  #:use-module (fibers channels)
+  #:use-module (ice-9 popen)
+  #:use-module (ice-9 textual-ports)
   #:use-module (srfi srfi-1)
+  #:use-module (srfi srfi-11)
   #:export (runtime
             runtime?
             runtime-exec
@@ -11,6 +17,7 @@
             runtime-dry-run?
             runtime-destroy?
 
+            local-runtime
             mock-runtime
 
             mock-state
@@ -51,6 +58,75 @@
   ;; procedures must consult it before issuing destructive commands.
   (destroy? runtime-destroy?
             (default #f)))
+
+;; Local runtime: run commands in the current system
+
+(define (local-exec . command)
+  "Run CMD on the local host via 'system*'.  Return the exit code, or
+#f if the child was killed by a signal."
+  (status:exit-val (apply system* command)))
+
+(define (local-capture . command)
+  "Run CMD on the local host, capture standard output, and return three
+values: EXIT, STDOUT, STDERR."
+  ;; Drain buffered Scheme output before spawning so the child does not inherit
+  ;; and replay it onto the captured pipes.
+  (force-output (current-output-port))
+  (force-output (current-error-port))
+
+  (define stdout-pipe (pipe))
+  (define stderr-pipe (pipe))
+
+  (define stdout-input-port (car stdout-pipe))
+  (define stdout-output-port (cdr stdout-pipe))
+
+  (define stderr-input-port (car stderr-pipe))
+  (define stderr-output-port (cdr stderr-pipe))
+
+  (define pid
+    (spawn (first command) command
+           #:output stdout-output-port
+           #:error stderr-output-port))
+  ;; Close the write ends in this process and release them.
+  (close-port stdout-output-port)
+  (close-port stderr-output-port)
+
+  ;; Suspendable ports return EAGAIN only if the file descriptor is non
+  ;; blocking, otherwise they block the whole OS thread.
+  (set-port-nonblocking! stdout-input-port)
+  (set-port-nonblocking! stderr-input-port)
+
+  (let-values (((stdout stderr)
+                (run-fibers
+                 (lambda ()
+                   (let ((out-ch (make-channel))
+                         (err-ch (make-channel)))
+                     (spawn-fiber
+                      (lambda ()
+                        (put-message out-ch
+                                     (get-string-all (car stdout-pipe)))))
+                     (spawn-fiber
+                      (lambda ()
+                        (put-message err-ch
+                                     (get-string-all (car stderr-pipe)))))
+                     (values (get-message out-ch)
+                             (get-message err-ch))))
+                 #:drain? #t
+                 #:install-suspendable-ports? #t)))
+    (close-port stdout-input-port)
+    (close-port stderr-input-port)
+    (values (status:exit-val (cdr (waitpid pid)))
+            stdout
+            stderr)))
+
+(define* (local-runtime #:key dry-run?
+                              destroy?)
+  "Return a runtime record that runs commands directly on this machine."
+  (runtime
+   (exec local-exec)
+   (capture local-capture)
+   (dry-run? dry-run?)
+   (destroy? destroy?)))
 
 ;;; Mock runtime: records every command executed into a lists. For tests.
 

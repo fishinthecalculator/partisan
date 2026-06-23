@@ -45,8 +45,12 @@
  (files (libraries
          ((directory
            "partisan"
-           ((scheme-file "discovery") (scheme-file "runtime")))))
-        (tests ((directory "tests" ((scheme-file "discovery")))))
+           ((scheme-file "utils")
+            (scheme-file "discovery")
+            (scheme-file "runtime")))))
+        (tests ((directory
+                 "tests"
+                 ((scheme-file "runtime") (scheme-file "discovery")))))
         (programs ((directory "scripts" ((in-file "parti")))))
         (documentation ((markdown-file "README") (text-file "COPYING")))
         (infrastructure

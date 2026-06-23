@@ -1,6 +1,7 @@
 .DS_Store
 .idea
 **/*.log
+**/*.trs
 tmp/
 doc/info/
 doc/html/
@@ -21,3 +22,4 @@ build-aux/missing
 build-aux/texinfo.tex
 configure~
 .reuse
+scripts/parti
