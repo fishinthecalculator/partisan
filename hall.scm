@@ -53,7 +53,8 @@
             (scheme-file "runtime")))))
         (tests ((directory
                  "tests"
-                 ((directory "schema" ((scheme-file "types")))
+                 ((scheme-file "schema")
+                  (directory "schema" ((scheme-file "types")))
                   (scheme-file "runtime")
                   (scheme-file "discovery")))))
         (programs ((directory "scripts" ((in-file "parti")))))

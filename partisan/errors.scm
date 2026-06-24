@@ -5,7 +5,19 @@
   #:use-module (ice-9 exceptions)
   #:export (&partisan-error
             make-partisan-error
-            partisan-error?))
+            partisan-error?
+
+            &exception-with-source
+            make-exception-with-source
+            exception-with-source?
+            exception-source))
 
 (define-exception-type &partisan-error &error
   make-partisan-error partisan-error?)
+
+;;; SOURCE is a source-properties alist of the shape
+;;; @code{((filename . "/name/of/file") (line . 1234) (column . 5678))} or @code{#f}
+
+(define-exception-type &exception-with-source &partisan-error
+  make-exception-with-source exception-with-source?
+  (source exception-source))

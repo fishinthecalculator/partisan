@@ -31,7 +31,8 @@ SOURCES = partisan/errors.scm \
           partisan/discovery.scm \
           partisan/runtime.scm
 
-TESTS = tests/schema/types.scm \
+TESTS = tests/schema.scm \
+        tests/schema/types.scm \
         tests/runtime.scm \
         tests/discovery.scm
 
