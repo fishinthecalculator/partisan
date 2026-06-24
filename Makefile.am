@@ -24,11 +24,15 @@ SUFFIXES = .scm .go
 .scm.go:
 	$(AM_V_GEN)$(top_builddir)/pre-inst-env $(GUILE_TOOLS) compile $(GUILE_TARGET) $(GUILE_WARNINGS) -o "$@" "$<"
 
-SOURCES = partisan/utils.scm \
+SOURCES = partisan/errors.scm \
+          partisan/schema/types.scm \
+          partisan/schema.scm \
+          partisan/utils.scm \
           partisan/discovery.scm \
           partisan/runtime.scm
 
-TESTS = tests/runtime.scm \
+TESTS = tests/schema/types.scm \
+        tests/runtime.scm \
         tests/discovery.scm
 
 TEST_EXTENSIONS = .scm
