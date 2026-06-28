@@ -1,0 +1,5 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright © 2026 Giacomo Leidi <therewasa@fishinthecalculator.me>
+exec guile --no-auto-compile -e '(@ (partisan cli) main)' -s "$0" "$@"
+!#
