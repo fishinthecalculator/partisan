@@ -1,0 +1,205 @@
+;;; SPDX-License-Identifier: GPL-3.0-or-later
+;;; Copyright © 2026 Giacomo Leidi <therewasa@fishinthecalculator.me>
+
+(define-module (partisan storage)
+  #:use-module (partisan discovery)
+  #:use-module (partisan errors)
+  #:use-module (guix-lib guix records)
+  #:use-module (ice-9 exceptions)
+  #:use-module (ice-9 match)
+  #:use-module (ice-9 vlist)
+  #:use-module (srfi srfi-1)
+  #:export (storage
+            storage?
+            storage-name
+            storage-schema
+            storage-actions
+            storage-specs
+            storage-actions-ref
+            storage-specs-ref
+            storage-action
+            storage-spec
+            storage-tools
+            storage-deps
+            storage-validate
+
+            %partisan-storage-path-pattern
+            %partisan-storage-path
+            fold-storages
+            find-storages-by-name
+
+            &unknown-storage-type
+            make-unknown-storage-type
+            unknown-storage-type?
+            unknown-storage-type-name
+
+            &duplicate-storage-type
+            make-duplicate-storage-type
+            duplicate-storage-type?
+            duplicate-storage-type-name
+            duplicate-storage-type-files))
+
+;;; This code has been adapted from Guix' guix/packages.scm.
+;;; Check out the original, it's remarkable.
+
+;;;
+;;; Record types.
+;;;
+
+;;; Each partisan storage type module exports a schema record and a storage
+;;; record.
+;;; The schema holds data and metadata about the type, the storage codifies the
+;;; strategy (or the operations if you will) partisan will use to operate with
+;;; instance.
+(define-record-type* <storage> storage
+  make-storage storage?
+
+  ;; A symbol. The name of the schema record.
+  (name storage-name)
+
+  ;; <schema> value.
+  (schema storage-schema)
+
+  ;; Alist of side effected procedure keyed by symbol.
+  ;; Each entry is a @code{(KEY . PROCEDURE)} pair,
+  ;; PROCEDURE has signature: @code{(self runtime) -> void}.
+  (actions storage-actions
+           (default '()))
+
+  ;; Alist of emitters procedures keyed by symbol.
+  ;; Each entry is a @code{(KEY . PROCEDURE)} pair,
+  ;; PROCEDURE has signature @code{(self ctx) -> spec-or-#f}
+  (specs storage-specs
+         (default '()))
+
+  ;; External commands this content type expects on $PATH (a list of
+  ;; strings: "mkfs.ext4", "cryptsetup", "mdadm" ...).
+  (tools storage-tools
+         (default '()))
+
+  ;; Procedure yielding the edges this instance contributes to the
+  ;; topology layer's topo-sort.
+  ;;   Signature: (self) -> ((kind . name) ...)
+  ;;
+  ;; Each pair names a node this instance depends on, the walker
+  ;; orders dependencies before dependents.
+  (deps storage-deps
+        (default (const '())))
+
+  ;; A predicate that returns #t when SELF is well-formed, raises
+  ;; otherwise.
+  (validate storage-validate
+            (default (const #t))))
+
+;;;
+;;; Helpers.
+;;;
+
+(define (storage-action key procedure)
+  "Build an entry for the @code{actions} field of @code{<storage>}.
+KEY is a symbol. PROCEDURE has signature @code{(self runtime) -> void}."
+  (cons key procedure))
+
+(define (storage-spec key procedure)
+  "Build an entry for the @code{specs} field of @code{<storage>}."
+  (cons key procedure))
+
+(define* (storage-actions-ref storage key #:optional default)
+  "Return the procedure registered under KEY in STORAGE's
+@code{actions} alist, or DEFAULT (@code{#f}) when no entry
+matches.  KEY is compared with @code{eq?}."
+  (cond ((assq key (storage-actions storage)) => cdr)
+        (else default)))
+
+(define* (storage-specs-ref storage key #:optional default)
+  "Return the procedure registered under KEY in STORAGE's
+@code{specs} alist, or DEFAULT (@code{#f}) when no entry
+matches.  KEY is compared with @code{eq?}."
+  (cond ((assq key (storage-specs storage)) => cdr)
+        (else default)))
+
+;;;
+;;; Errors
+;;;
+
+(define-exception-type &unknown-storage-type &partisan-error
+  make-unknown-storage-type unknown-storage-type?
+  (name unknown-storage-type-name))
+
+(define-exception-type &duplicate-storage-type &partisan-error
+  make-duplicate-storage-type duplicate-storage-type?
+  (name  duplicate-storage-type-name)
+  (files duplicate-storage-type-files))
+
+(define (raise-duplicate-storage-type name files)
+  "Raise @code{&duplicate-storage-type} for NAME, a discriminator
+symbol carried by two distinct @code{<storage>} values.  FILES is a
+two-element list naming the source files of the offending modules."
+  (raise-exception
+   (make-exception
+    (make-duplicate-storage-type name files)
+    (make-exception-with-message
+     (format #f "two storage records registered for ~s:~%  ~a~%  ~a"
+             name (car files) (cadr files)))
+    (make-exception-with-origin 'partisan))))
+
+;;;
+;;; Discovery and caching.
+;;;
+
+(define %partisan-storage-path-pattern "partisan/types")
+
+(define %partisan-storage-path
+  (make-parameter
+   (filter
+    (lambda (directory)
+      (file-exists?
+       (string-append directory "/" %partisan-storage-path-pattern)))
+    %load-path)))
+
+(define (storage-module-entries)
+  (map (lambda (root)
+         (cons root %partisan-storage-path-pattern))
+       (%partisan-storage-path)))
+
+(define (all-storage-modules)
+  (all-modules (storage-module-entries)
+               #:warn
+               (lambda (file exception)
+                 (format (current-error-port)
+                         "(partisan storage) failed to load ~a: ~s~%"
+                         file exception))))
+
+(define (module-source-file module)
+  (module-filename (resolve-module (module-name module))))
+
+(define (fold-storages procedure seed)
+  "Call (PROC STORAGE RESULT) for each available storage defined, using SEED as
+the initial value of RESULT.  It is guaranteed to never traverse the same
+storage twice."
+  (fold-module-public-variables
+   (lambda (value result)
+     (if (storage? value)
+         (procedure value result)
+         result))
+   seed
+   (all-storage-modules)))
+
+(define (build-dispatch-table)
+  (fold-storages
+   (lambda (entry table)
+     (vhash-consq (storage-name entry) entry table))
+   vlist-null))
+
+(define (find-storages-by-name name)
+  "Return the @code{storage} record strategy registered under NAME, a
+discriminator symbol.  Raise @code{&unknown-storage-type} when no storage
+record with that NAME is found."
+  (cond ((vhash-assq name (build-dispatch-table)) => cdr)
+        (else
+         (raise-exception
+          (make-exception
+           (make-unknown-storage-type name)
+           (make-exception-with-message
+            (format #f "no storage record found for ~s" name))
+           (make-exception-with-origin 'partisan))))))

@@ -45,7 +45,8 @@
  (files (libraries
          ((directory
            "partisan"
-           ((scheme-file "errors")
+           ((scheme-file "storage")
+            (scheme-file "errors")
             (directory "schema" ((scheme-file "types")))
             (scheme-file "schema")
             (scheme-file "utils")
@@ -53,7 +54,8 @@
             (scheme-file "runtime")))))
         (tests ((directory
                  "tests"
-                 ((scheme-file "schema")
+                 ((scheme-file "storage")
+                  (scheme-file "schema")
                   (directory "schema" ((scheme-file "types")))
                   (scheme-file "runtime")
                   (scheme-file "discovery")))))
