@@ -2,6 +2,7 @@
 
 (define-module (guix-partisan)
   #:use-module (gnu packages autotools)
+  #:use-module (gnu packages base)
   #:use-module (gnu packages bash)
   #:use-module (gnu packages guile)
   #:use-module (gnu packages guile-xyz)
@@ -80,6 +81,11 @@
    (native-inputs
     (list autoconf
           automake
+          ;; Tests need UTF8 strings.
+          (make-glibc-utf8-locales
+           glibc
+           #:locales (list "it_IT")
+           #:name "partisan-test-utf8-locales")
           pkg-config
           texinfo))
    (inputs (list bash-minimal guile-3.0-latest))
