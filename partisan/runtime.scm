@@ -128,18 +128,24 @@ values: EXIT, STDOUT, STDERR."
    (dry-run? dry-run?)
    (destroy? destroy?)))
 
-;;; Mock runtime: records every command executed into a lists. For tests.
+;;; Mock runtime: records every command executed into a list. For tests.
 
 (define-record-type* <mock-state> mock-state
   make-mock-state mock-state?
-  (calls mock-state-calls
-         (default '())))
 
-(define (mock-state-calls-cons command state)
-  "Insert COMMAND at the top of the calls list of STATE."
-  (mock-state
-   (inherit state)
-   (calls (cons command (mock-state-calls state)))))
+  ;; A mutable variable cell wrapping the recorded calls list.
+  (box mock-state-box
+       (default (make-variable '()))))
+
+(define (mock-state-calls state)
+  "Return the calls recorded into STATE so far, most recent first."
+  (variable-ref (mock-state-box state)))
+
+(define (mock-state-calls-cons! command state)
+  "Prepend COMMAND to STATE's calls list."
+  (let ((box (mock-state-box state)))
+    (variable-set! box (cons command (variable-ref box))))
+  state)
 
 (define (mock-state-replay state)
   "Return the calls recorded into STATE in invocation order."
@@ -160,9 +166,9 @@ return @code{0}."
   (runtime
    (exec
     (lambda command
-      (mock-state-calls-cons command state)
+      (mock-state-calls-cons! command state)
       (exec-returns command)))
    (capture
     (lambda command
-      (mock-state-calls-cons command state)
+      (mock-state-calls-cons! command state)
       (capture-returns command)))))

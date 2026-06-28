@@ -66,4 +66,47 @@
              (string=? stdout (utf8-char-times %payload %payload-repetitions))
              (string=? stderr (utf8-char-times %payload %payload-repetitions)))))))
 
+(test-group "mock-runtime"
+  (test-equal "records every command issued through exec, in invocation order"
+    '(("mkfs.ext4" "/dev/sda1") ("mount" "/dev/sda1" "/mnt"))
+    (let ((state (mock-state)))
+      ((runtime-exec (mock-runtime state))
+       "mkfs.ext4" "/dev/sda1")
+      ((runtime-exec (mock-runtime state))
+       "mount" "/dev/sda1" "/mnt")
+      (mock-state-replay state)))
+
+  (test-equal "records every command issued through capture, in invocation order"
+    '(("blkid" "-o" "value" "-s" "UUID"))
+    (let ((state (mock-state)))
+      ((runtime-capture (mock-runtime state))
+       "blkid" "-o" "value" "-s" "UUID")
+      (mock-state-replay state)))
+
+  (test-equal "exec-returns produces the exit code "
+    1312
+    ((runtime-exec
+      (mock-runtime (mock-state)
+                    #:exec-returns (lambda (command) 1312)))
+     "anything"))
+
+  (test-equal "capture-returns produces (exit stdout stderr)"
+    '(1312 "OUT" "ERR")
+    (call-with-values
+        (lambda ()
+          ((runtime-capture
+            (mock-runtime (mock-state)
+                          #:capture-returns
+                          (lambda (command) (values 1312 "OUT" "ERR"))))
+           "anything"))
+      list))
+
+  (test-assert "two mock-states are mutually isolated"
+    (let ((state-a (mock-state))
+          (state-b (mock-state)))
+      ((runtime-exec (mock-runtime state-a)) "a")
+      ((runtime-exec (mock-runtime state-b)) "b")
+      (and (equal? '(("a")) (mock-state-replay state-a))
+           (equal? '(("b")) (mock-state-replay state-b))))))
+
 (test-end "runtime")
