@@ -47,7 +47,7 @@
            "partisan"
            ((scheme-file "storage")
             (scheme-file "errors")
-            (directory "schema" ((scheme-file "types")))
+            (directory "schema" ((scheme-file "fields")))
             (scheme-file "schema")
             (scheme-file "utils")
             (scheme-file "discovery")
@@ -56,7 +56,7 @@
                  "tests"
                  ((scheme-file "storage")
                   (scheme-file "schema")
-                  (directory "schema" ((scheme-file "types")))
+                  (directory "schema" ((scheme-file "fields")))
                   (scheme-file "runtime")
                   (scheme-file "discovery")))))
         (programs ((directory "scripts" ((in-file "parti")))))

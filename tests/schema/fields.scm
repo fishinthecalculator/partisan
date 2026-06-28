@@ -1,9 +1,9 @@
 ;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;; Copyright © 2026 Giacomo Leidi <therewasa@fishinthecalculator.me>
 
-(define-module (tests schema types)
+(define-module (tests schema fields)
   #:use-module (partisan errors)
-  #:use-module (partisan schema types)
+  #:use-module (partisan schema fields)
   #:use-module (ice-9 exceptions)
   #:use-module (srfi srfi-64))
 

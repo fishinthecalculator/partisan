@@ -4,7 +4,7 @@
 (define-module (tests storage)
   #:use-module (partisan errors)
   #:use-module (partisan schema)
-  #:use-module (partisan schema types)
+  #:use-module (partisan schema fields)
   #:use-module (partisan storage)
   #:use-module (ice-9 exceptions)
   #:use-module (ice-9 ftw)
@@ -37,7 +37,7 @@
 (define %laura-palmer-source
   "(define-module (partisan types laura-palmer)
    #:use-module (partisan schema)
-   #:use-module (partisan schema types)
+   #:use-module (partisan schema fields)
    #:use-module (partisan storage)
    #:export (laura-palmer-storage))
 (define-schema <laura-palmer> laura-palmer make-laura-palmer
@@ -56,7 +56,7 @@
 (define %dale-cooper-source
   "(define-module (partisan types dale-cooper)
    #:use-module (partisan schema)
-   #:use-module (partisan schema types)
+   #:use-module (partisan schema fields)
    #:use-module (partisan storage)
    #:export (dale-cooper-storage))
 (define-schema <dale-cooper> dale-cooper make-dale-cooper
@@ -75,7 +75,7 @@
 (define %maddy-ferguson-source
   "(define-module (partisan types maddy-ferguson)
    #:use-module (partisan schema)
-   #:use-module (partisan schema types)
+   #:use-module (partisan schema fields)
    #:use-module (partisan storage)
    #:export (maddy-ferguson-storage))
 (define-schema <maddy-ferguson> maddy-ferguson make-maddy-ferguson

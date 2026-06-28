@@ -26,7 +26,7 @@ SUFFIXES = .scm .go
 
 SOURCES = partisan/storage.scm \
           partisan/errors.scm \
-          partisan/schema/types.scm \
+          partisan/schema/fields.scm \
           partisan/schema.scm \
           partisan/utils.scm \
           partisan/discovery.scm \
@@ -34,7 +34,7 @@ SOURCES = partisan/storage.scm \
 
 TESTS = tests/storage.scm \
         tests/schema.scm \
-        tests/schema/types.scm \
+        tests/schema/fields.scm \
         tests/runtime.scm \
         tests/discovery.scm
 

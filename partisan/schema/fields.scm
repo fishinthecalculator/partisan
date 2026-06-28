@@ -1,7 +1,7 @@
 ;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;; Copyright © 2026 Giacomo Leidi <therewasa@fishinthecalculator.me>
 
-(define-module (partisan schema types)
+(define-module (partisan schema fields)
   #:use-module (partisan errors)
   #:use-module (guix-lib guix records)
   #:use-module (ice-9 exceptions)

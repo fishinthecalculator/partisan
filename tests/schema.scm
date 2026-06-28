@@ -4,7 +4,7 @@
 (define-module (tests schema)
   #:use-module (partisan errors)
   #:use-module (partisan schema)
-  #:use-module (partisan schema types)
+  #:use-module (partisan schema fields)
   #:use-module (ice-9 exceptions)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-64))

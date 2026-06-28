@@ -2,7 +2,7 @@
 ;;; Copyright © 2026 Giacomo Leidi <therewasa@fishinthecalculator.me>
 
 (define-module (partisan schema)
-  #:use-module (partisan schema types)
+  #:use-module (partisan schema fields)
   #:use-module (guix-lib guix records)
   #:use-module (srfi srfi-1)
   #:export (schema
