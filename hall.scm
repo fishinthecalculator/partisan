@@ -45,7 +45,9 @@
  (files (libraries
          ((directory
            "partisan"
-           ((scheme-file "storage")
+           ((directory "topology" ((scheme-file "errors")))
+            (scheme-file "topology")
+            (scheme-file "storage")
             (scheme-file "errors")
             (directory "schema" ((scheme-file "fields")))
             (scheme-file "schema")
@@ -54,7 +56,8 @@
             (scheme-file "runtime")))))
         (tests ((directory
                  "tests"
-                 ((scheme-file "storage")
+                 ((scheme-file "topology")
+                  (scheme-file "storage")
                   (scheme-file "schema")
                   (directory "schema" ((scheme-file "fields")))
                   (scheme-file "runtime")
@@ -62,7 +65,16 @@
         (programs ((directory "scripts" ((in-file "parti")))))
         (documentation ((markdown-file "README") (text-file "COPYING")))
         (infrastructure
-         ((in-file "pre-inst-env")
+         ((directory
+           "tests"
+           ((directory
+             "fixtures"
+             ((directory
+               "partisan"
+               ((directory
+                 "types"
+                 ((scheme-file "test-partition") (scheme-file "test-disk")))))))))
+          (in-file "pre-inst-env")
           (scheme-file "guix")
           (text-file ".guix-channel")
           (text-file ".guix-authorizations")

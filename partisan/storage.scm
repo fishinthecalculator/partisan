@@ -132,7 +132,7 @@ matches.  KEY is compared with @code{eq?}."
   (files duplicate-storage-type-files))
 
 (define (raise-duplicate-storage-type name files)
-  "Raise @code{&duplicate-storage-type} for NAME, a discriminator
+  "Raise @code{&duplicate-storage-type} for NAME, a selector
 symbol carried by two distinct @code{<storage>} values.  FILES is a
 two-element list naming the source files of the offending modules."
   (raise-exception
@@ -193,7 +193,7 @@ storage twice."
 
 (define (find-storages-by-name name)
   "Return the @code{storage} record strategy registered under NAME, a
-discriminator symbol.  Raise @code{&unknown-storage-type} when no storage
+selector symbol.  Raise @code{&unknown-storage-type} when no storage
 record with that NAME is found."
   (cond ((vhash-assq name (build-dispatch-table)) => cdr)
         (else

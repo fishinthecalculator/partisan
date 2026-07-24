@@ -24,7 +24,9 @@ SUFFIXES = .scm .go
 .scm.go:
 	$(AM_V_GEN)$(top_builddir)/pre-inst-env $(GUILE_TOOLS) compile $(GUILE_TARGET) $(GUILE_WARNINGS) -o "$@" "$<"
 
-SOURCES = partisan/storage.scm \
+SOURCES = partisan/topology/errors.scm \
+          partisan/topology.scm \
+          partisan/storage.scm \
           partisan/errors.scm \
           partisan/schema/fields.scm \
           partisan/schema.scm \
@@ -32,7 +34,8 @@ SOURCES = partisan/storage.scm \
           partisan/discovery.scm \
           partisan/runtime.scm
 
-TESTS = tests/storage.scm \
+TESTS = tests/topology.scm \
+        tests/storage.scm \
         tests/schema.scm \
         tests/schema/fields.scm \
         tests/runtime.scm \
@@ -50,12 +53,14 @@ AM_SCM_LOG_DRIVER_FLAGS = --brief=yes
 
 AM_SCM_LOG_FLAGS = --no-auto-compile -L "$(top_srcdir)"
 
-AM_TESTS_ENVIRONMENT = abs_top_srcdir="$(abs_top_srcdir)"
+AM_TESTS_ENVIRONMENT = abs_top_srcdir="$(abs_top_srcdir)" GUILE_LOAD_PATH="$(abs_top_srcdir)/tests/fixtures$${GUILE_LOAD_PATH:+:}$${GUILE_LOAD_PATH}"
 
 info_TEXINFOS = 
 
 EXTRA_DIST = README.md \
              COPYING \
+             tests/fixtures/partisan/types/test-partition.scm \
+             tests/fixtures/partisan/types/test-disk.scm \
              pre-inst-env.in \
              guix.scm \
              .guix-channel \
