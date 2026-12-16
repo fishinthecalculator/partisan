@@ -40,6 +40,8 @@
                           (lambda (self runtime)
                             ((runtime-exec runtime)
                              "unmount" (test-partition-name self))))))
+   (tools (list (cons 'mount '("mount"))
+                (cons 'unmount '("unmount"))))
    (deps (lambda (self)
            (map (lambda (name) (cons 'test-partition name))
                 (test-partition-requirement self))))))

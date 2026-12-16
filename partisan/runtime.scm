@@ -6,9 +6,9 @@
   #:use-module (guix-lib guix records)
   #:use-module (fibers)
   #:use-module (fibers channels)
+  #:use-module (ice-9 match)
   #:use-module (ice-9 textual-ports)
   #:use-module (srfi srfi-1)
-  #:use-module (srfi srfi-11)
   #:export (runtime
             runtime?
             runtime-exec
@@ -111,28 +111,28 @@ values: EXIT, STDOUT, STDERR."
   (set-port-nonblocking! stdout-input-port)
   (set-port-nonblocking! stderr-input-port)
 
-  (let-values (((stdout stderr)
-                (run-fibers
-                 (lambda ()
-                   (define out-ch (make-channel))
-                   (define err-ch (make-channel))
-                   (spawn-fiber
-                    (lambda ()
-                      (put-message out-ch
-                                   (get-string-all (car stdout-pipe)))))
-                   (spawn-fiber
-                    (lambda ()
-                      (put-message err-ch
-                                   (get-string-all (car stderr-pipe)))))
-                   (values (get-message out-ch)
-                           (get-message err-ch)))
-                 #:drain? #t
-                 #:install-suspendable-ports? #t)))
-    (close-port stdout-input-port)
-    (close-port stderr-input-port)
-    (values (status:exit-val (cdr (waitpid pid)))
-            stdout
-            stderr)))
+  (match (run-fibers
+          (lambda ()
+            (define out-ch (make-channel))
+            (define err-ch (make-channel))
+            (spawn-fiber
+             (lambda ()
+               (put-message out-ch
+                            (get-string-all (car stdout-pipe)))))
+            (spawn-fiber
+             (lambda ()
+               (put-message err-ch
+                            (get-string-all (car stderr-pipe)))))
+            (cons (get-message out-ch)
+                  (get-message err-ch)))
+          #:drain? #t
+          #:install-suspendable-ports? #t)
+    ((stdout . stderr)
+     (close-port stdout-input-port)
+     (close-port stderr-input-port)
+     (values (status:exit-val (cdr (waitpid pid)))
+             stdout
+             stderr))))
 
 (define* (local-runtime #:key (root-mount "/mnt")
                               dry-run?

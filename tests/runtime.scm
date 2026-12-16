@@ -3,6 +3,7 @@
 
 (define-module (tests runtime)
   #:use-module (partisan runtime)
+  #:use-module (ice-9 receive)
   #:use-module (rnrs bytevectors)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-64))
@@ -41,30 +42,27 @@
 
   (test-equal "short output"
     '(0 "OUT" "ERR")
-    (call-with-values
-        (lambda ()
-          (local-capture "guile" "-c" "
+    (receive result
+        (local-capture "guile" "-c" "
 (display \"OUT\" (current-output-port))
-(display \"ERR\" (current-error-port))"))
-      list))
+(display \"ERR\" (current-error-port))")
+      result))
 
   (test-equal "non zero exit code is propagated"
     7
     (first
-     (call-with-values
-         (lambda ()
-           (local-capture "guile" "-c" "(exit 7)"))
-       list)))
+     (receive result
+         (local-capture "guile" "-c" "(exit 7)")
+       result)))
 
   (test-assert "1 MiB on each stream"
-    (call-with-values
-        (lambda () (apply local-capture chatty-cmd))
-      (lambda (exit stdout stderr)
-        (and (zero? exit)
-             (= (string-utf8-length stdout) %payload-bytes)
-             (= (string-utf8-length stderr) %payload-bytes)
-             (string=? stdout (utf8-char-times %payload %payload-repetitions))
-             (string=? stderr (utf8-char-times %payload %payload-repetitions)))))))
+    (receive (exit stdout stderr)
+        (apply local-capture chatty-cmd)
+      (and (zero? exit)
+           (= (string-utf8-length stdout) %payload-bytes)
+           (= (string-utf8-length stderr) %payload-bytes)
+           (string=? stdout (utf8-char-times %payload %payload-repetitions))
+           (string=? stderr (utf8-char-times %payload %payload-repetitions))))))
 
 (test-group "mock-runtime"
   (test-equal "records every command issued through exec, in invocation order"
@@ -92,14 +90,13 @@
 
   (test-equal "capture-returns produces (exit stdout stderr)"
     '(1312 "OUT" "ERR")
-    (call-with-values
-        (lambda ()
-          ((runtime-capture
-            (mock-runtime (mock-state)
-                          #:capture-returns
-                          (lambda (command) (values 1312 "OUT" "ERR"))))
-           "anything"))
-      list))
+    (receive result
+        ((runtime-capture
+          (mock-runtime (mock-state)
+                        #:capture-returns
+                        (lambda (command) (values 1312 "OUT" "ERR"))))
+         "anything")
+      result))
 
   (test-assert "two mock-states are mutually isolated"
     (let ((state-a (mock-state))

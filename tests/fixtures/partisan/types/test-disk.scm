@@ -44,7 +44,9 @@
           (storage-action 'unmount
                           (lambda (self runtime)
                             ((runtime-exec runtime)
-                             "unmount" (test-disk-name self))))))))
+                             "unmount" (test-disk-name self))))))
+   (tools (list (cons 'mount '("mount"))
+                (cons 'unmount '("unmount"))))))
 
 (define-invariant refuse-arnaldo
   (lambda (layout)

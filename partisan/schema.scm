@@ -4,6 +4,7 @@
 (define-module (partisan schema)
   #:use-module (partisan schema fields)
   #:use-module (guix-lib guix records)
+  #:use-module (ice-9 receive)
   #:use-module (srfi srfi-1)
   #:export (schema
             schema?
@@ -171,17 +172,16 @@ where it's used."
                  (syntax-source field-spec)))))
 
     (define (build-from-spec field-spec sanitiser-name)
-      (call-with-values
-          (lambda () (parse-field-spec field-spec))
-        (lambda (field-name accessor type-expression documentation
-                 clauses source-location)
-          (values
-           (build-record-field-clause field-name accessor
-                                      clauses sanitiser-name)
-           (build-schema-field-form field-name type-expression documentation
-                                    clauses)
-           (build-sanitiser-definition sanitiser-name field-name
-                                       type-expression source-location)))))
+      (receive (field-name accessor type-expression documentation
+                clauses source-location)
+          (parse-field-spec field-spec)
+        (values
+         (build-record-field-clause field-name accessor
+                                    clauses sanitiser-name)
+         (build-schema-field-form field-name type-expression documentation
+                                  clauses)
+         (build-sanitiser-definition sanitiser-name field-name
+                                     type-expression source-location))))
 
     (syntax-case stx ()
       ((_ record-type-descriptor constructor maker predicate schema-name
@@ -189,10 +189,9 @@ where it's used."
        (let* ((field-specs (clauses->list #'(field-spec ...)))
               (sanitiser-names (generate-temporaries field-specs))
               (built (map (lambda (field-spec sanitiser-name)
-                            (call-with-values
-                                (lambda ()
-                                  (build-from-spec field-spec sanitiser-name))
-                              list))
+                            (receive values-list
+                                (build-from-spec field-spec sanitiser-name)
+                              values-list))
                           field-specs sanitiser-names))
               (record-clauses (map first  built))
               (schema-field-forms (map second built))
