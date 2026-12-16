@@ -19,11 +19,11 @@
     (mkdir name)))
 
 (define (write-fixture-file root relative content)
-  (let ((path (string-append root "/" relative)))
-    (make-directory-recursive (dirname path))
-    (call-with-output-file path
-      (lambda (port) (display content port)))
-    path))
+  (define path (string-append root "/" relative))
+  (make-directory-recursive (dirname path))
+  (call-with-output-file path
+    (lambda (port) (display content port)))
+  path)
 
 (define (delete-tree path)
   (file-system-fold (const #t)
@@ -116,12 +116,12 @@
   (test-assert "every storage reachable through the search path can be folded
 over"
     (parameterize ((%partisan-storage-path (list %clean-root)))
-      (let ((names (fold-storages
-                    (lambda (s acc) (cons (storage-name s) acc))
-                    '())))
-        (and (memq 'laura-palmer names)
-             (memq 'dale-cooper names)
-             #t))))
+      (define names (fold-storages
+                     (lambda (s acc) (cons (storage-name s) acc))
+                     '()))
+      (and (memq 'laura-palmer names)
+           (memq 'dale-cooper names)
+           #t)))
 
   (test-equal "an empty search path folds to the seed value"
     'seed

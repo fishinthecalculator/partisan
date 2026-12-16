@@ -196,42 +196,42 @@ needed by BIOS firmware that boots via the protective MBR."
 ;; See Guix issue #55549
 (define (compile-partition-operations device spec)
   "Emit the per-partition operation sequence for SPEC under DEVICE."
-  (let ((number (partition-spec-number spec)))
-    (append
-     (list (mkpart-op
-            (device device)
-            (number number)
-            (start-sector (partition-spec-start-sector spec))
-            (end-sector (partition-spec-end-sector spec))
-            (filesystem-type-name (partition-spec-filesystem-type-name spec)))
-           (set-name-op
-            (device device)
-            (number number)
-            (name (partition-spec-name spec)))
-           (set-system-op
-            (device device)
-            (number number)
-            (filesystem-type-name (partition-spec-filesystem-type-name spec))))
-     (map (lambda (flag)
-            (set-flag-op
-             (device device)
-             (number number)
-             (flag flag)))
-          (partition-spec-flags spec)))))
+  (define number (partition-spec-number spec))
+  (append
+   (list (mkpart-op
+          (device device)
+          (number number)
+          (start-sector (partition-spec-start-sector spec))
+          (end-sector (partition-spec-end-sector spec))
+          (filesystem-type-name (partition-spec-filesystem-type-name spec)))
+         (set-name-op
+          (device device)
+          (number number)
+          (name (partition-spec-name spec)))
+         (set-system-op
+          (device device)
+          (number number)
+          (filesystem-type-name (partition-spec-filesystem-type-name spec))))
+   (map (lambda (flag)
+          (set-flag-op
+           (device device)
+           (number number)
+           (flag flag)))
+        (partition-spec-flags spec))))
 
 (define (compile-operations table)
   "Return the ordered list of @code{parted-operation} records that
 creates TABLE."
-  (let ((device (gpt-table-device table)))
-    (append
-     (list (mklabel-op (device device)))
-     (if (gpt-table-pmbr-boot? table)
-         (list (set-pmbr-boot-op (device device)))
-         '())
-     (append-map (lambda (spec) (compile-partition-operations device spec))
-                 (gpt-table-partitions table))
-     (list (commit-op (device device))
-           (sync-op (device device))))))
+  (define device (gpt-table-device table))
+  (append
+   (list (mklabel-op (device device)))
+   (if (gpt-table-pmbr-boot? table)
+       (list (set-pmbr-boot-op (device device)))
+       '())
+   (append-map (lambda (spec) (compile-partition-operations device spec))
+               (gpt-table-partitions table))
+   (list (commit-op (device device))
+         (sync-op (device device)))))
 
 ;;;
 ;;; Render lists of operation records to list of commands.
@@ -322,21 +322,21 @@ free-space, metadata and protected slots."
 (define (open-table device-path)
   "Probe DEVICE-PATH, return its @code{<device>} record, raising
 @code{&parted-error} when libparted refuses to open it."
-  (let ((device (get-device device-path)))
-    (unless device
-      (raise-exception
-       (parted-error
-        (format #f "libparted can't to open ~s" device-path))))
-    device))
+  (define device (get-device device-path))
+  (unless device
+    (raise-exception
+     (parted-error
+      (format #f "libparted can't to open ~s" device-path))))
+  device)
 
 (define (create-fresh-gpt device)
   "Create a fresh GPT label on DEVICE and return the resulting
 @code{<disk>} record.  Raises @code{&parted-mklabel-failed} when
 @code{disk-new-fresh} returns @code{#f}."
-  (let ((disk (disk-new-fresh device (disk-type-get "gpt"))))
-    (unless disk
-      (raise-exception (parted-mklabel-error (device-path device))))
-    disk))
+  (define disk (disk-new-fresh device (disk-type-get "gpt")))
+  (unless disk
+    (raise-exception (parted-mklabel-error (device-path device))))
+  disk)
 
 (define %rereadpt-attempts 16)
 
@@ -404,14 +404,14 @@ resulting @code{(device . disk)} pair."
   (partition-set-name partition (set-name-op-name operation)))
 
 (define (apply-set-system partition operation)
-  (let ((filesystem-type
-         (filesystem-type-get
-          (set-system-op-filesystem-type-name operation))))
-    (partition-set-system partition filesystem-type)))
+  (define filesystem-type
+    (filesystem-type-get
+     (set-system-op-filesystem-type-name operation)))
+  (partition-set-system partition filesystem-type))
 
 (define (apply-set-flag partition operation)
-  (let ((flag (flag-symbol->integer (set-flag-op-flag operation))))
-    (partition-set-flag partition flag 1)))
+  (define flag (flag-symbol->integer (set-flag-op-flag operation)))
+  (partition-set-flag partition flag 1))
 
 (define (apply-set-pmbr-boot disk)
   (disk-set-flag disk DISK-FLAG-GPT-PMBR-BOOT 1))

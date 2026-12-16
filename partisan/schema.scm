@@ -111,10 +111,10 @@ where it's used."
               (else (loop (cdr remaining))))))
 
     (define (clause-arg keyword clauses)
-      (let ((clause (lookup-clause keyword clauses)))
-        (and clause (syntax-case clause ()
-                      ((_ value) #'value)
-                      (_ #f)))))
+      (define clause (lookup-clause keyword clauses))
+      (and clause (syntax-case clause ()
+                    ((_ value) #'value)
+                    (_ #f))))
 
     (define (clause-present? keyword clauses)
       (and (lookup-clause keyword clauses) #t))
@@ -122,43 +122,43 @@ where it's used."
     (define (build-record-field-clause field-name accessor
                                        clauses sanitiser-name)
       ;; Hand (guix records) a macro sanitiser (SANITISER-NAME).
-      (let ((record-clauses (filter-record-clauses clauses)))
-        #`(#,field-name #,accessor
-           #,@record-clauses
-           (sanitize #,sanitiser-name))))
+      (define record-clauses (filter-record-clauses clauses))
+      #`(#,field-name #,accessor
+         #,@record-clauses
+         (sanitize #,sanitiser-name)))
 
     (define (build-sanitiser-definition sanitiser-name field-name
                                         type-expression source-location)
       ;; Emit the macro (guix records) invokes as (SANITISER-NAME value)
       ;; at each constructor call site.  Being a macro, it reads the
       ;; syntax-source of VALUE.
-      (let ((fallback (datum->syntax stx source-location)))
-        #`(define-syntax #,sanitiser-name
-            (lambda (call-stx)
-              (syntax-case call-stx ()
-                ((_ value-expression)
-                 (with-syntax
-                     ((call-source
-                       (datum->syntax #'value-expression
-                                      (or (syntax-source #'value-expression)
-                                          '#,fallback))))
-                   #'(sanitise-field '#,field-name
-                                     #,type-expression
-                                     value-expression
-                                     'call-source))))))))
+      (define fallback (datum->syntax stx source-location))
+      #`(define-syntax #,sanitiser-name
+          (lambda (call-stx)
+            (syntax-case call-stx ()
+              ((_ value-expression)
+               (with-syntax
+                   ((call-source
+                     (datum->syntax #'value-expression
+                                    (or (syntax-source #'value-expression)
+                                        '#,fallback))))
+                 #'(sanitise-field '#,field-name
+                                   #,type-expression
+                                   value-expression
+                                   'call-source)))))))
 
     (define (build-schema-field-form field-name type-expression documentation
                                      clauses)
       ;; Emit the schema-field constructor for one field, for runtime
       ;; introspection.
-      (let ((default-form (or (clause-arg 'default clauses) #'%unset))
-            (example-form (or (clause-arg 'example clauses) #'%unset)))
-        #`(schema-field
-           (name '#,field-name)
-           (type #,type-expression)
-           (documentation #,documentation)
-           (default #,default-form)
-           (example #,example-form))))
+      (define default-form (or (clause-arg 'default clauses) #'%unset))
+      (define example-form (or (clause-arg 'example clauses) #'%unset))
+      #`(schema-field
+         (name '#,field-name)
+         (type #,type-expression)
+         (documentation #,documentation)
+         (default #,default-form)
+         (example #,example-form)))
 
     (define (parse-field-spec field-spec)
       (syntax-case field-spec ()

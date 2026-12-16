@@ -33,17 +33,17 @@
     (mkdir name)))
 
 (define (write-fixture-file relative content)
-  (let ((fixture-file (string-append %fixture-root "/" relative)))
-    (make-directory-recursive (dirname fixture-file))
-    (call-with-output-file fixture-file
-      (lambda (port) (display content port)))
-    fixture-file))
+  (define fixture-file (string-append %fixture-root "/" relative))
+  (make-directory-recursive (dirname fixture-file))
+  (call-with-output-file fixture-file
+    (lambda (port) (display content port)))
+  fixture-file)
 
 (define (make-fixture-symlink relative relative-target)
-  (let ((fixture-symlink (string-append %fixture-root "/" relative))
-        (target (string-append %fixture-root "/" relative-target)))
-    (symlink target fixture-symlink)
-    fixture-symlink))
+  (define fixture-symlink (string-append %fixture-root "/" relative))
+  (define target (string-append %fixture-root "/" relative-target))
+  (symlink target fixture-symlink)
+  fixture-symlink)
 
 (define (delete-tree path)
   (file-system-fold (const #t)

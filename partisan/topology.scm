@@ -114,18 +114,18 @@ toplevel @code{<layout>}."
 ;;;
 
 (define (node-name node)
-  (let ((strategy (try-find-storage-for-record node)))
-    (and strategy
-         (let ((descriptor (record-type-descriptor node))
-               (fields (schema-fields (storage-schema strategy))))
-           (and (find (lambda (f) (eq? (schema-field-name f) 'name))
-                      fields)
-                ((record-accessor descriptor 'name) node))))))
+  (define strategy (try-find-storage-for-record node))
+  (and strategy
+       (let ((descriptor (record-type-descriptor node))
+             (fields (schema-fields (storage-schema strategy))))
+         (and (find (lambda (f) (eq? (schema-field-name f) 'name))
+                    fields)
+              ((record-accessor descriptor 'name) node)))))
 
 (define (node-key node)
-  (let ((strategy (try-find-storage-for-record node)))
-    (cons (and strategy (storage-name strategy))
-          (node-name node))))
+  (define strategy (try-find-storage-for-record node))
+  (cons (and strategy (storage-name strategy))
+        (node-name node)))
 
 (define (topology-cycle-error node)
   (make-exception
@@ -147,12 +147,12 @@ cycle."
     ;; Return the subset of NODE's declared dependency edges that
     ;; resolve to nodes actually present in the input.  Other edges
     ;; are dropped.
-    (let ((strategy (try-find-storage-for-record node)))
-      (if (not strategy)
-          '()
-          (filter-map (lambda (edge)
-                        (and=> (vhash-assoc edge index) cdr))
-                      ((storage-deps strategy) node)))))
+    (define strategy (try-find-storage-for-record node))
+    (if (not strategy)
+        '()
+        (filter-map (lambda (edge)
+                      (and=> (vhash-assoc edge index) cdr))
+                    ((storage-deps strategy) node))))
 
   (define (visit node accumulator)
     (match accumulator
@@ -257,20 +257,20 @@ through @code{%partisan-storage-path}, starting from INIT."
 
 (define (collect-per-node-errors layout)
   (fold (lambda (node accumulator)
-          (let ((strategy (try-find-storage-for-record node)))
-            (cond
-             ((not strategy)
-              ;; A node whose record type has no registered strategy
-              ;; is itself a validation failure.
-              (cons
-               (unknown-storage-type-error
-                (record-type-name (record-type-descriptor node)))
-               accumulator))
-             (else
-              (guard (exception ((partisan-error? exception)
-                                 (cons exception accumulator)))
-                ((storage-validate strategy) node)
-                accumulator)))))
+          (define strategy (try-find-storage-for-record node))
+          (cond
+           ((not strategy)
+            ;; A node whose record type has no registered strategy
+            ;; is itself a validation failure.
+            (cons
+             (unknown-storage-type-error
+              (record-type-name (record-type-descriptor node)))
+             accumulator))
+           (else
+            (guard (exception ((partisan-error? exception)
+                               (cons exception accumulator)))
+              ((storage-validate strategy) node)
+              accumulator))))
         '()
         (collect-nodes layout)))
 

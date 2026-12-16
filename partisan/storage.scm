@@ -200,13 +200,13 @@ storage twice."
    (all-storage-modules)))
 
 (define (module-exports-value? module value)
-  (let ((found #f))
-    (module-map (lambda (symbol variable)
-                  (when (and (variable-bound? variable)
-                             (eq? (variable-ref variable) value))
-                    (set! found #t)))
-                module)
-    found))
+  (define found #f)
+  (module-map (lambda (symbol variable)
+                (when (and (variable-bound? variable)
+                           (eq? (variable-ref variable) value))
+                  (set! found #t)))
+              module)
+  found)
 
 (define (storage-defining-module strategy)
   "Return the name of the module reachable through

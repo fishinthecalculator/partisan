@@ -114,18 +114,18 @@ values: EXIT, STDOUT, STDERR."
   (let-values (((stdout stderr)
                 (run-fibers
                  (lambda ()
-                   (let ((out-ch (make-channel))
-                         (err-ch (make-channel)))
-                     (spawn-fiber
-                      (lambda ()
-                        (put-message out-ch
-                                     (get-string-all (car stdout-pipe)))))
-                     (spawn-fiber
-                      (lambda ()
-                        (put-message err-ch
-                                     (get-string-all (car stderr-pipe)))))
-                     (values (get-message out-ch)
-                             (get-message err-ch))))
+                   (define out-ch (make-channel))
+                   (define err-ch (make-channel))
+                   (spawn-fiber
+                    (lambda ()
+                      (put-message out-ch
+                                   (get-string-all (car stdout-pipe)))))
+                   (spawn-fiber
+                    (lambda ()
+                      (put-message err-ch
+                                   (get-string-all (car stderr-pipe)))))
+                   (values (get-message out-ch)
+                           (get-message err-ch)))
                  #:drain? #t
                  #:install-suspendable-ports? #t)))
     (close-port stdout-input-port)
@@ -162,8 +162,8 @@ values: EXIT, STDOUT, STDERR."
 
 (define (mock-state-calls-cons! command state)
   "Prepend COMMAND to STATE's calls list."
-  (let ((box (mock-state-box state)))
-    (variable-set! box (cons command (variable-ref box))))
+  (define box (mock-state-box state))
+  (variable-set! box (cons command (variable-ref box)))
   state)
 
 (define (mock-state-replay state)
