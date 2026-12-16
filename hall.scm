@@ -74,7 +74,8 @@
               (scheme-file "partition")
               (directory "gpt" ((scheme-file "errors")))
               (scheme-file "gpt")
-              (scheme-file "filesystem")))))))
+              (scheme-file "filesystem")
+              (scheme-file "swap")))))))
         (tests ((directory
                  "tests"
                  ((scheme-file "parted")
@@ -90,7 +91,8 @@
                     (scheme-file "partition")
                     (scheme-file "gpt")
                     (scheme-file "filesystem")
-                    (scheme-file "filesystem-invariant")))
+                    (scheme-file "filesystem-invariant")
+                    (scheme-file "swap")))
                   (directory "tools" ((scheme-file "util-linux")))))))
         (programs ((directory "scripts" ((in-file "parti")))))
         (documentation ((markdown-file "README") (text-file "COPYING")))

@@ -48,7 +48,8 @@ SOURCES = partisan/parted/operations.scm \
           partisan/types/partition.scm \
           partisan/types/gpt/errors.scm \
           partisan/types/gpt.scm \
-          partisan/types/filesystem.scm
+          partisan/types/filesystem.scm \
+          partisan/types/swap.scm
 
 TESTS = tests/parted.scm \
         tests/topology.scm \
@@ -62,6 +63,7 @@ TESTS = tests/parted.scm \
         tests/types/gpt.scm \
         tests/types/filesystem.scm \
         tests/types/filesystem-invariant.scm \
+        tests/types/swap.scm \
         tests/tools/util-linux.scm
 
 TEST_EXTENSIONS = .scm
