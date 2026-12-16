@@ -77,7 +77,10 @@
               (scheme-file "filesystem")
               (scheme-file "swap")
               (directory "btrfs" ((scheme-file "errors")))
-              (scheme-file "btrfs")))))))
+              (scheme-file "btrfs")))
+            (scheme-file "load")
+            (directory "cli" ((scheme-file "explain")))
+            (scheme-file "cli")))))
         (tests ((directory
                  "tests"
                  ((scheme-file "parted")
@@ -96,7 +99,9 @@
                     (scheme-file "filesystem-invariant")
                     (scheme-file "swap")
                     (scheme-file "btrfs")))
-                  (directory "tools" ((scheme-file "util-linux")))))))
+                  (directory "tools" ((scheme-file "util-linux")))
+                  (scheme-file "load")
+                  (scheme-file "explain")))))
         (programs ((directory "scripts" ((in-file "parti")))))
         (documentation ((markdown-file "README") (text-file "COPYING")))
         (infrastructure
@@ -106,9 +111,11 @@
              "helpers"
              ((scheme-file "runtime")
               (scheme-file "files")
+              (scheme-file "cli")
               (directory
                "types"
                ((scheme-file "gpt") (scheme-file "swap")))))
+            (directory "data" ((scheme-file "layout-vps")))
             (directory
              "fixtures"
              ((directory

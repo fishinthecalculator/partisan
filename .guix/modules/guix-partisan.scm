@@ -70,7 +70,14 @@
                (define bin (string-append (ungexp output) "/bin/"))
                (wrap-program (string-append bin "parti")
                  (dep-path "GUILE_LOAD_PATH" site)
-                 (dep-path "GUILE_LOAD_COMPILED_PATH" site-ccache))))))))
+                 (dep-path "GUILE_LOAD_COMPILED_PATH" site-ccache))))
+           ;; 'make check' loads modules from the source tree, so it can't
+           ;; tell when a module the program needs is missing from SOURCES
+           ;; and therefore not installed.  Run the installed program.
+           (add-after 'wrap-binaries 'check-installed-program
+             (lambda* (#:key tests? #:allow-other-keys)
+               (when tests?
+                 (invoke (string-append #$output "/bin/parti") "--help"))))))))
 
    (native-inputs
     (list autoconf

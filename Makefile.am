@@ -51,7 +51,10 @@ SOURCES = partisan/parted/operations.scm \
           partisan/types/filesystem.scm \
           partisan/types/swap.scm \
           partisan/types/btrfs/errors.scm \
-          partisan/types/btrfs.scm
+          partisan/types/btrfs.scm \
+          partisan/load.scm \
+          partisan/cli/explain.scm \
+          partisan/cli.scm
 
 TESTS = tests/parted.scm \
         tests/topology.scm \
@@ -67,7 +70,9 @@ TESTS = tests/parted.scm \
         tests/types/filesystem-invariant.scm \
         tests/types/swap.scm \
         tests/types/btrfs.scm \
-        tests/tools/util-linux.scm
+        tests/tools/util-linux.scm \
+        tests/load.scm \
+        tests/explain.scm
 
 TEST_EXTENSIONS = .scm
 SCM_LOG_DRIVER =                                \
@@ -89,8 +94,10 @@ EXTRA_DIST = README.md \
              COPYING \
              tests/helpers/runtime.scm \
              tests/helpers/files.scm \
+             tests/helpers/cli.scm \
              tests/helpers/types/gpt.scm \
              tests/helpers/types/swap.scm \
+             tests/data/layout-vps.scm \
              tests/fixtures/partisan/types/test-partition.scm \
              tests/fixtures/partisan/types/test-disk.scm \
              tests/fixtures/partisan/types/test-renamed.scm \
