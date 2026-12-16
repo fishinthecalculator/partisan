@@ -34,6 +34,7 @@
             maybe
             list-of
 
+            sanitise-field
             apply-sanitiser))
 
 ;;; This code has been adapted from Guix' gnu/services/configuration.scm.
@@ -80,6 +81,23 @@
     (format #f "field-type ~a rejected ~s"
             (field-type-name field-type) value))
    (make-exception-with-origin (or origin 'partisan))))
+
+(define (sanitise-field field-name field-type value source)
+  "Run FIELD-TYPE's sanitiser on VALUE, passing SOURCE (the call-site
+source-properties, captured by @code{define-schema}) so a
+failure points at the layout file.  On a @code{&field-type-violation}
+attach FIELD-NAME. This is the sanitiser @code{define-schema}
+wires into every field."
+  (with-exception-handler
+   (lambda (exception)
+     (raise-exception
+      (if (field-type-violation? exception)
+          (make-exception exception
+                          (make-exception-with-field-name field-name))
+          exception)))
+   (lambda ()
+     ((field-type-sanitiser field-type) value source))
+   #:unwind? #t))
 
 ;;;
 ;;; Base field types.

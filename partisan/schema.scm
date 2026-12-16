@@ -119,17 +119,33 @@ where it's used."
     (define (clause-present? keyword clauses)
       (and (lookup-clause keyword clauses) #t))
 
-    (define (build-record-field-clause field-name accessor type-expression
-                                       clauses source-location)
-      ;; Close over the schema-definition's source so violations point
-      ;; at where the field was declared.
-      (let ((record-clauses (filter-record-clauses clauses))
-            (source-syntax (datum->syntax stx source-location)))
+    (define (build-record-field-clause field-name accessor
+                                       clauses sanitiser-name)
+      ;; Hand (guix records) a macro sanitiser (SANITISER-NAME).
+      (let ((record-clauses (filter-record-clauses clauses)))
         #`(#,field-name #,accessor
            #,@record-clauses
-           (sanitize (lambda (value)
-                       ((field-type-sanitiser #,type-expression)
-                        value '#,source-syntax))))))
+           (sanitize #,sanitiser-name))))
+
+    (define (build-sanitiser-definition sanitiser-name field-name
+                                        type-expression source-location)
+      ;; Emit the macro (guix records) invokes as (SANITISER-NAME value)
+      ;; at each constructor call site.  Being a macro, it reads the
+      ;; syntax-source of VALUE.
+      (let ((fallback (datum->syntax stx source-location)))
+        #`(define-syntax #,sanitiser-name
+            (lambda (call-stx)
+              (syntax-case call-stx ()
+                ((_ value-expression)
+                 (with-syntax
+                     ((call-source
+                       (datum->syntax #'value-expression
+                                      (or (syntax-source #'value-expression)
+                                          '#,fallback))))
+                   #'(sanitise-field '#,field-name
+                                     #,type-expression
+                                     value-expression
+                                     'call-source))))))))
 
     (define (build-schema-field-form field-name type-expression documentation
                                      clauses)
@@ -154,32 +170,38 @@ where it's used."
                  (clauses->list #'(clause ...))
                  (syntax-source field-spec)))))
 
-    (define (build-from-spec field-spec)
+    (define (build-from-spec field-spec sanitiser-name)
       (call-with-values
           (lambda () (parse-field-spec field-spec))
         (lambda (field-name accessor type-expression documentation
                  clauses source-location)
           (values
-           (build-record-field-clause field-name accessor type-expression
-                                      clauses source-location)
+           (build-record-field-clause field-name accessor
+                                      clauses sanitiser-name)
            (build-schema-field-form field-name type-expression documentation
-                                    clauses)))))
+                                    clauses)
+           (build-sanitiser-definition sanitiser-name field-name
+                                       type-expression source-location)))))
 
     (syntax-case stx ()
       ((_ record-type-descriptor constructor maker predicate schema-name
           field-spec ...)
        (let* ((field-specs (clauses->list #'(field-spec ...)))
-              (built (map (lambda (field-spec)
+              (sanitiser-names (generate-temporaries field-specs))
+              (built (map (lambda (field-spec sanitiser-name)
                             (call-with-values
                                 (lambda ()
-                                  (build-from-spec field-spec))
+                                  (build-from-spec field-spec sanitiser-name))
                               list))
-                          field-specs))
+                          field-specs sanitiser-names))
               (record-clauses (map first  built))
-              (schema-field-forms (map second built)))
+              (schema-field-forms (map second built))
+              (sanitiser-definitions (map third built)))
          (with-syntax (((record-clause ...) record-clauses)
-                       ((schema-field-form ...) schema-field-forms))
+                       ((schema-field-form ...) schema-field-forms)
+                       ((sanitiser-definition ...) sanitiser-definitions))
            #'(begin
+               sanitiser-definition ...
                (define-record-type* record-type-descriptor
                  constructor maker predicate
                  record-clause ...)
