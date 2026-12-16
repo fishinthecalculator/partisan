@@ -21,6 +21,7 @@
             storage-action
             storage-spec
             storage-tools
+            storage-tools-ref
             storage-deps
             storage-validate
 
@@ -75,8 +76,9 @@
   (specs storage-specs
          (default '()))
 
-  ;; External commands this content type expects on $PATH (a list of
-  ;; strings: "mkfs.ext4", "cryptsetup", "mdadm" ...).
+  ;; External commands this content type expects on $PATH, declared per
+  ;; action.  An alist keyed by action symbol, each value is a list of
+  ;; command strings.
   (tools storage-tools
          (default '()))
 
@@ -119,6 +121,12 @@ matches.  KEY is compared with @code{eq?}."
 @code{specs} alist, or DEFAULT (@code{#f}) when no entry
 matches.  KEY is compared with @code{eq?}."
   (cond ((assq key (storage-specs storage)) => cdr)
+        (else default)))
+
+(define* (storage-tools-ref storage key #:optional (default '()))
+  "Return the list of command strings registered under KEY in STORAGE's
+@code{tools} alist, or DEFAULT (the empty list) when no entry matches."
+  (cond ((assq key (storage-tools storage)) => cdr)
         (else default)))
 
 ;;;
