@@ -28,6 +28,7 @@
             %partisan-storage-path
             fold-storages
             find-storage-for-record
+            storage-defining-module
 
             &unknown-storage-type
             make-unknown-storage-type
@@ -189,6 +190,24 @@ storage twice."
          result))
    seed
    (all-storage-modules)))
+
+(define (module-exports-value? module value)
+  (let ((found #f))
+    (module-map (lambda (symbol variable)
+                  (when (and (variable-bound? variable)
+                             (eq? (variable-ref variable) value))
+                    (set! found #t)))
+                module)
+    found))
+
+(define (storage-defining-module strategy)
+  "Return the name of the module reachable through
+@code{%partisan-storage-path} whose public interface exports STRATEGY,
+or @code{#f} when no reachable module does."
+  (and=> (find (lambda (module)
+                 (module-exports-value? module strategy))
+               (all-storage-modules))
+         module-name))
 
 (define (build-record-type-dispatch-table)
   (fold-storages
