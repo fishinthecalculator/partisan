@@ -6,7 +6,6 @@
   #:use-module (guix-lib guix records)
   #:use-module (fibers)
   #:use-module (fibers channels)
-  #:use-module (ice-9 popen)
   #:use-module (ice-9 textual-ports)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-11)
@@ -14,6 +13,7 @@
             runtime?
             runtime-exec
             runtime-capture
+            runtime-root-mount
             runtime-dry-run?
             runtime-destroy?
 
@@ -45,6 +45,12 @@
   ;; Used when type specific code needs to read a tool's output
   ;; (like 'blkid' for a UUID, 'lsblk' for geometry).
   (capture runtime-capture)
+
+  ;; String containing the absolute file name under which the layout's "/" is
+  ;; mounted.  Filesystem types prepend this prefix to their declared
+  ;; mountpoint when computing the actual mount target on the current run.
+  (root-mount runtime-root-mount
+              (default "/mnt"))
 
   ;; Whether the current run prints the execution instead of executing or not.
   ;; When #t the EXEC and CAPTURE runners are typically swapped for logging
@@ -120,12 +126,14 @@ values: EXIT, STDOUT, STDERR."
             stdout
             stderr)))
 
-(define* (local-runtime #:key dry-run?
+(define* (local-runtime #:key (root-mount "/mnt")
+                              dry-run?
                               destroy?)
   "Return a runtime record that runs commands directly on this machine."
   (runtime
    (exec local-exec)
    (capture local-capture)
+   (root-mount root-mount)
    (dry-run? dry-run?)
    (destroy? destroy?)))
 
@@ -174,10 +182,11 @@ return @code{0}."
       (mock-state-calls-cons! command state)
       (capture-returns command)))))
 
-(define (dry-run-runtime state)
+(define* (dry-run-runtime state #:key (root-mount "/mnt"))
   "Return a mock-runtime that records into STATE, has the authority to run
 destructive operations, and runs in dry-run mode."
   (runtime
    (inherit (mock-runtime state))
+   (root-mount root-mount)
    (destroy? #t)
    (dry-run? #t)))
