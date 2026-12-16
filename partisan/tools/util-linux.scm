@@ -59,12 +59,14 @@
   "Return the @code{KEY=VALUE} pairs @code{blkid -o export} reports for
 DEVICE as an alist of strings, or @code{#f} when blkid finds no
 signature (non-zero exit or no parseable output)."
+  (define (output->pairs stdout)
+    (define pairs (filter-map blkid-variable->pair
+                              (string-split (or stdout "") #\newline)))
+    (and (pair? pairs) pairs))
   (receive (exit stdout stderr)
       ((runtime-capture runtime) "blkid" "-o" "export" device)
     (and (eqv? exit 0)
-         (let ((pairs (filter-map blkid-variable->pair
-                                  (string-split (or stdout "") #\newline))))
-           (and (pair? pairs) pairs)))))
+         (output->pairs stdout))))
 
 ;;;
 ;;; lsblk.
@@ -94,9 +96,10 @@ returned."
 (define (as-integer value)
   "Convert VALUE, which lsblk may render as a number or a numeric
 string, to an integer, or @code{#f} when it is neither."
-  (cond ((and (integer? value) (exact? value)) value)
-        ((string? value) (string->number value))
-        (else #f)))
+  (match value
+    ((? exact-integer?) value)
+    ((? string?) (string->number value))
+    (_ #f)))
 
 (define (as-string value)
   "Return VALUE when it is a string, otherwise @code{#f}."
@@ -107,10 +110,12 @@ string, to an integer, or @code{#f} when it is neither."
 LOGICAL-SECTOR-SIZE units, of an lsblk node whose START counts 512-byte
 units (the sysfs convention) and whose SIZE is in bytes.  Both values are
 @code{#f} when START or SIZE is @code{#f}."
+  (define (sectors start size)
+    (define start-sector (quotient (* start 512) logical-sector-size))
+    (cons start-sector
+          (+ start-sector (quotient size logical-sector-size) -1)))
   (if (and start size)
-      (let ((start-sector (quotient (* start 512) logical-sector-size)))
-        (cons start-sector
-              (+ start-sector (quotient size logical-sector-size) -1)))
+      (sectors start size)
       (cons #f #f)))
 
 (define (block-device-sectors device)
@@ -135,10 +140,9 @@ string) for DEVICES, or every block device when DEVICES is empty."
 (define-json-type <lsblk-report>
   (blockdevices "blockdevices" #(<block-device)))
 
+;; Parse 'lsblk --json' STDOUT into a list of top level block-device
+;; records, or the empty list when STDOUT is empty or unparseable.
 (define (parse-lsblk-devices stdout)
-  "Parse @command{lsblk --json} STDOUT into a list of top level
-@code{block-device} records, or the empty list when STDOUT is empty
-or unparseable."
   (define devices (false-if-exception
                    (lsblk-report-blockdevices
                     (scm->lsblk-report (json-string->scm stdout)))))
