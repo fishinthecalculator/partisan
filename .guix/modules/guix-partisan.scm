@@ -73,11 +73,13 @@
                  (dep-path "GUILE_LOAD_COMPILED_PATH" site-ccache))))
            ;; 'make check' loads modules from the source tree, so it can't
            ;; tell when a module the program needs is missing from SOURCES
-           ;; and therefore not installed.  Run the installed program.
+           ;; and therefore not installed.  Run the installed program, in an
+           ;; empty environment so it can't pick up a 'guile' from PATH.
            (add-after 'wrap-binaries 'check-installed-program
              (lambda* (#:key tests? #:allow-other-keys)
                (when tests?
-                 (invoke (string-append #$output "/bin/parti") "--help"))))))))
+                 (invoke (which "env") "-i"
+                         (string-append #$output "/bin/parti") "--help"))))))))
 
    (native-inputs
     (list autoconf
