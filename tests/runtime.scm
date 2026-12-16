@@ -69,7 +69,28 @@
            (= (string-utf8-length stdout) %payload-bytes)
            (= (string-utf8-length stderr) %payload-bytes)
            (string=? stdout (utf8-char-times %payload %payload-repetitions))
-           (string=? stderr (utf8-char-times %payload %payload-repetitions))))))
+           (string=? stderr (utf8-char-times %payload %payload-repetitions)))))
+
+  ;; Russian, apple (yabloko).
+  (define %fruit "яблоко")
+
+  ;; Process that writes the raw UTF-8 bytes of %fruit on stdout and
+  ;; stderr.  The program text is ASCII, so it does not depend on how
+  ;; command line arguments are encoded.
+  (define raw-fruit-cmd
+    (list "guile" "-c" (format #f "
+(use-modules (ice-9 binary-ports) (rnrs bytevectors))
+(put-bytevector (current-output-port) (u8-list->bytevector '~s))
+(put-bytevector (current-error-port) (u8-list->bytevector '~s))"
+                               (bytevector->u8-list (string->utf8 %fruit))
+                               (bytevector->u8-list (string->utf8 %fruit)))))
+
+  (test-equal "output is decoded as UTF-8 whatever the default port encoding"
+    (list 0 %fruit %fruit)
+    (with-fluids ((%default-port-encoding "ISO-8859-1"))
+      (receive result
+          (apply local-capture raw-fruit-cmd)
+        result))))
 
 (test-group "mock-runtime"
   (test-equal "records every command issued through exec, in invocation order"

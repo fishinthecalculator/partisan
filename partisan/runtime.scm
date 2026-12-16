@@ -122,6 +122,10 @@
   (set-port-nonblocking! stdout-input-port)
   (set-port-nonblocking! stderr-input-port)
 
+  ;; Decode child output as UTF-8, not with the locale's encoding.
+  (set-port-encoding! stdout-input-port "UTF-8")
+  (set-port-encoding! stderr-input-port "UTF-8")
+
   (match (run-fibers
           (lambda ()
             (define out-ch (make-channel))
