@@ -35,7 +35,13 @@ SOURCES = partisan/parted/operations.scm \
           partisan/schema.scm \
           partisan/utils.scm \
           partisan/discovery.scm \
-          partisan/runtime.scm
+          partisan/runtime.scm \
+          partisan/log.scm \
+          partisan/tools/util-linux.scm \
+          partisan/types/disk.scm \
+          partisan/types/partition.scm \
+          partisan/types/gpt/errors.scm \
+          partisan/types/gpt.scm
 
 TESTS = tests/parted.scm \
         tests/topology.scm \
@@ -43,7 +49,10 @@ TESTS = tests/parted.scm \
         tests/schema.scm \
         tests/schema/fields.scm \
         tests/runtime.scm \
-        tests/discovery.scm
+        tests/discovery.scm \
+        tests/types/disk.scm \
+        tests/types/partition.scm \
+        tests/types/gpt.scm
 
 TEST_EXTENSIONS = .scm
 SCM_LOG_DRIVER =                                \
@@ -65,6 +74,14 @@ EXTRA_DIST = README.md \
              COPYING \
              tests/fixtures/partisan/types/test-partition.scm \
              tests/fixtures/partisan/types/test-disk.scm \
+             tests/fixtures/discovery/maddy-ferguson \
+             tests/fixtures/discovery/types/broken.scm \
+             tests/fixtures/discovery/types/laura-palmer.scm \
+             tests/fixtures/discovery/types/leland-palmer.scm \
+             tests/fixtures/discovery/types/mike.scm \
+             tests/fixtures/discovery/types/notes.txt \
+             tests/fixtures/discovery/types/unbound.scm \
+             tests/fixtures/discovery/types/sub/dale-cooper.scm \
              pre-inst-env.in \
              guix.scm \
              .guix-channel \

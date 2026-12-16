@@ -57,7 +57,15 @@
             (scheme-file "schema")
             (scheme-file "utils")
             (scheme-file "discovery")
-            (scheme-file "runtime")))))
+            (scheme-file "runtime")
+            (scheme-file "log")
+            (directory "tools" ((scheme-file "util-linux")))
+            (directory
+             "types"
+             ((scheme-file "disk")
+              (scheme-file "partition")
+              (directory "gpt" ((scheme-file "errors")))
+              (scheme-file "gpt")))))))
         (tests ((directory
                  "tests"
                  ((scheme-file "parted")
@@ -66,7 +74,12 @@
                   (scheme-file "schema")
                   (directory "schema" ((scheme-file "fields")))
                   (scheme-file "runtime")
-                  (scheme-file "discovery")))))
+                  (scheme-file "discovery")
+                  (directory
+                   "types"
+                   ((scheme-file "disk")
+                    (scheme-file "partition")
+                    (scheme-file "gpt")))))))
         (programs ((directory "scripts" ((in-file "parti")))))
         (documentation ((markdown-file "README") (text-file "COPYING")))
         (infrastructure
@@ -78,7 +91,19 @@
                "partisan"
                ((directory
                  "types"
-                 ((scheme-file "test-partition") (scheme-file "test-disk")))))))))
+                 ((scheme-file "test-partition") (scheme-file "test-disk")))))
+              (directory
+               "discovery"
+               ((text-file "maddy-ferguson")
+                (directory
+                 "types"
+                 ((scheme-file "broken")
+                  (scheme-file "laura-palmer")
+                  (scheme-file "leland-palmer")
+                  (scheme-file "mike")
+                  (text-file "notes.txt")
+                  (scheme-file "unbound")
+                  (directory "sub" ((scheme-file "dale-cooper")))))))))))
           (in-file "pre-inst-env")
           (scheme-file "guix")
           (text-file ".guix-channel")
