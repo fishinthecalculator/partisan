@@ -4,6 +4,7 @@
 (define-module (partisan storage)
   #:use-module (partisan discovery)
   #:use-module (partisan errors)
+  #:use-module (partisan schema)
   #:use-module (guix-lib guix records)
   #:use-module (ice-9 exceptions)
   #:use-module (ice-9 match)
@@ -26,7 +27,7 @@
             %partisan-storage-path-pattern
             %partisan-storage-path
             fold-storages
-            find-storages-by-name
+            find-storage-for-record
 
             &unknown-storage-type
             make-unknown-storage-type
@@ -185,21 +186,25 @@ storage twice."
    seed
    (all-storage-modules)))
 
-(define (build-dispatch-table)
+(define (build-record-type-dispatch-table)
   (fold-storages
    (lambda (entry table)
-     (vhash-consq (storage-name entry) entry table))
+     (vhash-consq (schema-record-type (storage-schema entry))
+                  entry table))
    vlist-null))
 
-(define (find-storages-by-name name)
-  "Return the @code{storage} record strategy registered under NAME, a
-selector symbol.  Raise @code{&unknown-storage-type} when no storage
-record with that NAME is found."
-  (cond ((vhash-assq name (build-dispatch-table)) => cdr)
+(define (find-storage-for-record record)
+  "Return the @code{storage} record strategy whose schema was defined
+for RECORD's record type.  Raise @code{&unknown-storage-type} when
+RECORD's record type has no registered storage."
+  (define descriptor (record-type-descriptor record))
+  (cond ((vhash-assq descriptor (build-record-type-dispatch-table))
+         => cdr)
         (else
          (raise-exception
           (make-exception
-           (make-unknown-storage-type name)
+           (make-unknown-storage-type (record-type-name descriptor))
            (make-exception-with-message
-            (format #f "no storage record found for ~s" name))
+            (format #f "no storage record found for record type ~s"
+                    (record-type-name descriptor)))
            (make-exception-with-origin 'partisan))))))

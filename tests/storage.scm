@@ -128,25 +128,6 @@ over"
     (parameterize ((%partisan-storage-path '()))
       (fold-storages (lambda (s acc) (error "must not run")) 'seed))))
 
-(test-group "find-storages-by-name"
-  (test-assert "looks up a registered storage by its name"
-    (parameterize ((%partisan-storage-path (list %clean-root)))
-      (eq? 'laura-palmer (storage-name (find-storages-by-name 'laura-palmer)))))
-
-  (test-assert "raises &unknown-storage-type for an unregistered name"
-    (parameterize ((%partisan-storage-path (list %clean-root)))
-      (guard (exception ((unknown-storage-type? exception)
-                         (eq? 'audrey-horne
-                              (unknown-storage-type-name exception))))
-        (find-storages-by-name 'audrey-horne)
-        #f)))
-
-  (test-assert "the &unknown-storage-type exception is a &partisan-error"
-    (parameterize ((%partisan-storage-path (list %clean-root)))
-      (guard (exception ((partisan-error? exception) #t))
-        (find-storages-by-name 'audrey-horne)
-        #f))))
-
 (test-end "types")
 
 (delete-tree %clean-root)

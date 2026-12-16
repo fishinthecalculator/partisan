@@ -21,7 +21,6 @@
             layout-disks
             layout-source-location
 
-            record-selector
             fold-layout
             collect-nodes
             topo-sort
@@ -37,19 +36,6 @@
             fold-invariants
 
             validate-layout))
-
-(define (record-selector record)
-  (define descriptor (record-type-descriptor record))
-  (define name (symbol->string (record-type-name descriptor)))
-  (define length (string-length name))
-  (cond
-   ;; <record> to record
-   ((and (> length 2)
-         (eqv? (string-ref name 0) #\<)
-         (eqv? (string-ref name (- length 1)) #\>))
-    (string->symbol (substring name 1 (- length 1))))
-   (else
-    (string->symbol name))))
 
 (define-schema <layout> layout
   make-layout layout?
@@ -67,22 +53,22 @@ the layout)."
 ;;; Layout traversal.
 ;;;
 
-(define (try-find-storages-by-name name)
+(define (try-find-storage-for-record record)
   (with-exception-handler
       (lambda (exn) #f)
-    (lambda () (find-storages-by-name name))
+    (lambda () (find-storage-for-record record))
     #:unwind? #t))
 
 (define (storage-selected? value)
   (and (struct? value)
-       (and (try-find-storages-by-name (record-selector value)) #t)))
+       (and (try-find-storage-for-record value) #t)))
 
 (define (node-children node)
   (cond
    ((layout? node)
     (layout-disks node))
    (else
-    (let ((strategy (try-find-storages-by-name (record-selector node))))
+    (let ((strategy (try-find-storage-for-record node)))
       (if (not strategy)
           '()
           (let ((fields (schema-fields (storage-schema strategy))))
@@ -127,10 +113,8 @@ toplevel @code{<layout>}."
 ;;; Topological sort.
 ;;;
 
-(define node-selector record-selector)
-
 (define (node-name node)
-  (let ((strategy (try-find-storages-by-name (node-selector node))))
+  (let ((strategy (try-find-storage-for-record node)))
     (and strategy
          (let ((descriptor (record-type-descriptor node))
                (fields (schema-fields (storage-schema strategy))))
@@ -139,7 +123,9 @@ toplevel @code{<layout>}."
                 ((record-accessor descriptor 'name) node))))))
 
 (define (node-key node)
-  (cons (node-selector node) (node-name node)))
+  (let ((strategy (try-find-storage-for-record node)))
+    (cons (and strategy (storage-name strategy))
+          (node-name node))))
 
 (define (topo-sort nodes)
   "Return NODES in dependency order.  Raise @code{&topology-cycle} on the first
@@ -154,7 +140,7 @@ cycle."
     ;; Return the subset of NODE's declared dependency edges that
     ;; resolve to nodes actually present in the input.  Other edges
     ;; are dropped.
-    (let ((strategy (try-find-storages-by-name (node-selector node))))
+    (let ((strategy (try-find-storage-for-record node)))
       (if (not strategy)
           '()
           (filter-map (lambda (edge)
@@ -216,7 +202,7 @@ Returns the value of the last node action call."
       (match remaining
         (() last)
         ((node . rest)
-         (let* ((strategy  (find-storages-by-name (node-selector node)))
+         (let* ((strategy  (find-storage-for-record node))
                 (procedure (action strategy)))
            (loop rest (procedure node runtime))))))))
 
@@ -269,17 +255,18 @@ through @code{%partisan-storage-path}, starting from INIT."
 
 (define (collect-per-node-errors layout)
   (fold (lambda (node accumulator)
-          (let ((strategy (try-find-storages-by-name (node-selector node))))
+          (let ((strategy (try-find-storage-for-record node)))
             (cond
              ((not strategy)
-              ;; A node whose selector does not resolve is itself
-              ;; a validation failure.
+              ;; A node whose record type has no registered strategy
+              ;; is itself a validation failure.
               (cons
                (make-exception
-                (make-unknown-storage-type (node-selector node))
+                (make-unknown-storage-type
+                 (record-type-name (record-type-descriptor node)))
                 (make-exception-with-message
                  (format #f "no <storage> strategy registered for ~s"
-                         (node-selector node)))
+                         (record-type-name (record-type-descriptor node))))
                 (make-exception-with-origin 'partisan))
                accumulator))
              (else
