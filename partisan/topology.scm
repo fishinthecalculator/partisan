@@ -65,37 +65,37 @@ the layout)."
        (and (try-find-storage-for-record value) #t)))
 
 (define (node-children node)
-  (cond
-   ((layout? node)
-    (layout-disks node))
-   (else
-    (let ((strategy (try-find-storage-for-record node)))
-      (if (not strategy)
-          '()
-          (let ((fields (schema-fields (storage-schema strategy))))
-            (append-map
-             (lambda (field)
-               (let* ((accessor
-                       (record-accessor (record-type-descriptor node)
-                                        (schema-field-name field)))
-                      (value (accessor node)))
-                 (cond
-                  ((storage-selected? value)
-                   (list value))
-                  ((list? value)
-                   (filter storage-selected? value))
-                  (else '()))))
-             fields)))))))
+  (define (field-children field)
+    (define accessor
+      (record-accessor (record-type-descriptor node)
+                       (schema-field-name field)))
+    (define value (accessor node))
+    (match value
+      ((? storage-selected?)
+       (list value))
+      ((? list?)
+       (filter storage-selected? value))
+      (_ '())))
+  (define (strategy-children strategy)
+    (append-map field-children
+                (schema-fields (storage-schema strategy))))
+  (match node
+    ((? layout?)
+     (layout-disks node))
+    (_
+     (match (try-find-storage-for-record node)
+       (#f '())
+       (strategy (strategy-children strategy))))))
 
 (define (fold-layout procedure init layout)
   "Apply @code{(PROCEDURE node accumulator)} to every node of LAYOUT
 in depth-first pre-order, starting from INIT."
-  (let visit ((node layout)
-              (accumulator (procedure layout init)))
+  (define (visit node accumulator)
     (fold (lambda (child acc)
             (visit child (procedure child acc)))
           accumulator
-          (node-children node))))
+          (node-children node)))
+  (visit layout (procedure layout init)))
 
 (define (collect-nodes layout)
   "Return every node of LAYOUT in depth-first pre-order, including the
@@ -116,12 +116,13 @@ toplevel @code{<layout>}."
 
 (define (node-name node)
   (define strategy (try-find-storage-for-record node))
-  (and strategy
-       (let ((descriptor (record-type-descriptor node))
-             (fields (schema-fields (storage-schema strategy))))
-         (and (find (lambda (f) (eq? (schema-field-name f) 'name))
-                    fields)
-              ((record-accessor descriptor 'name) node)))))
+  (define (declared-name strategy)
+    (define descriptor (record-type-descriptor node))
+    (define fields (schema-fields (storage-schema strategy)))
+    (and (find (lambda (f) (eq? (schema-field-name f) 'name))
+               fields)
+         ((record-accessor descriptor 'name) node)))
+  (and strategy (declared-name strategy)))
 
 (define (node-key node)
   (define strategy (try-find-storage-for-record node))
@@ -155,6 +156,14 @@ cycle."
                       (and=> (vhash-assoc edge index) cdr))
                     ((storage-deps strategy) node))))
 
+  (define (visit-white node state order)
+    (define grey-state (vhash-consq node 'grey state))
+    (define edges (resolve-edges node))
+    (match (fold visit (cons grey-state order) edges)
+      ((visited-state . visited-order)
+       (cons (vhash-consq node 'black visited-state)
+             (cons node visited-order)))))
+
   (define (visit node accumulator)
     (match accumulator
       ((state . order)
@@ -163,12 +172,7 @@ cycle."
          ('grey
           (raise-exception (topology-cycle-error node)))
          ('white
-          (let* ((state (vhash-consq node 'grey state))
-                 (edges (resolve-edges node)))
-            (match (fold visit (cons state order) edges)
-              ((state . order)
-               (cons (vhash-consq node 'black state)
-                     (cons node order))))))))))
+          (visit-white node state order))))))
 
   (match (fold visit (cons vlist-null '()) nodes)
     ((_state . order) (reverse order))))
@@ -199,18 +203,19 @@ cycle."
 ;; of the path each node's <storage> declares through mount-path, and
 ;; the sort is stable, so nodes attaching at no path and nodes with
 ;; equally deep targets keep their dependency order.
+;;
+;; Return the nesting depth of the path NODE's mount action attaches at:
+;; 0 when it attaches at no path, 1 for "/", one more for each further
+;; path component.
 (define (mount-path-depth node)
-  "Return the nesting depth of the path NODE's mount action attaches
-at: 0 when it attaches at no path, 1 for @code{\"/\"}, one more for
-each further path component."
   (define strategy (try-find-storage-for-record node))
   (define path (and strategy ((storage-mount-path strategy) node)))
   (if (string? path)
       (+ 1 (length (remove string-null? (string-split path #\/))))
       0))
 
+;; Return NODES stable-sorted so shallower mount targets come first.
 (define (sort-nodes-for-mount nodes)
-  "Return NODES stable-sorted so shallower mount targets come first."
   (stable-sort nodes
                (lambda (left right)
                  (< (mount-path-depth left) (mount-path-depth right)))))
@@ -223,25 +228,28 @@ so shallower mount targets attach first, and @code{'unmount} runs the
 same order reversed.
 
 Returns the value of the last node action call."
-  (let* ((action (mode->action mode))
-         (nodes (topo-sort (collect-nodes layout)))
-         (attach-ordered (if (memq mode '(mount unmount))
+  (define action (mode->action mode))
+  (define nodes (topo-sort (collect-nodes layout)))
+  (define attach-ordered (if (memq mode '(mount unmount))
                              (sort-nodes-for-mount nodes)
                              nodes))
-         (ordered (if (eq? mode 'unmount)
+  (define ordered (if (eq? mode 'unmount)
                       (reverse attach-ordered)
-                      attach-ordered)))
-    (let loop ((remaining ordered) (last #t))
-      (match remaining
-        (() last)
-        ((node . rest)
-         (let* ((strategy  (find-storage-for-record node))
-                (procedure (action strategy))
-                (rt (if (runtime-dry-run? runtime)
-                        runtime
-                        (tool-checking-runtime-wrapper
-                         runtime (storage-tools-ref strategy mode)))))
-           (loop rest (procedure node rt))))))))
+                      attach-ordered))
+  (define (run-node node)
+    (define strategy (find-storage-for-record node))
+    (define procedure (action strategy))
+    (define rt (if (runtime-dry-run? runtime)
+                   runtime
+                   (tool-checking-runtime-wrapper
+                    runtime (storage-tools-ref strategy mode))))
+    (procedure node rt))
+  (define (run-nodes remaining last)
+    (match remaining
+      (() last)
+      ((node . rest)
+       (run-nodes rest (run-node node)))))
+  (run-nodes ordered #t))
 
 ;;;
 ;;; Cross-tree invariants.
@@ -292,20 +300,19 @@ through @code{%partisan-storage-path}, starting from INIT."
 
 (define (collect-per-node-errors layout)
   (fold (lambda (node accumulator)
-          (define strategy (try-find-storage-for-record node))
-          (cond
-           ((not strategy)
-            ;; A node whose record type has no registered strategy
-            ;; is itself a validation failure.
-            (cons
-             (unknown-storage-type-error
-              (record-type-name (record-type-descriptor node)))
-             accumulator))
-           (else
-            (guard (exception ((partisan-error? exception)
-                               (cons exception accumulator)))
-              ((storage-validate strategy) node)
-              accumulator))))
+          (match (try-find-storage-for-record node)
+            (#f
+             ;; A node whose record type has no registered strategy
+             ;; is itself a validation failure.
+             (cons
+              (unknown-storage-type-error
+               (record-type-name (record-type-descriptor node)))
+              accumulator))
+            (strategy
+             (guard (exception ((partisan-error? exception)
+                                (cons exception accumulator)))
+               ((storage-validate strategy) node)
+               accumulator))))
         '()
         (collect-nodes layout)))
 
@@ -329,10 +336,10 @@ through @code{%partisan-storage-path}, starting from INIT."
   "Validate LAYOUT by walking its childrens and running their
 @code{storage-validate} and every discovered @code{<invariant>}.  Raise
 @code{&topology-validation-failed} upon error.  Return @code{#t} upon success."
-  (let* ((per-node (collect-per-node-errors layout))
-         (cross-tree (collect-invariant-errors layout))
-         (errors (append (reverse per-node) (reverse cross-tree))))
-    (cond
-     ((null? errors) #t)
-     (else
-      (raise-exception (topology-validation-error errors))))))
+  (define per-node (collect-per-node-errors layout))
+  (define cross-tree (collect-invariant-errors layout))
+  (define errors (append (reverse per-node) (reverse cross-tree)))
+  (match errors
+    (() #t)
+    (_
+     (raise-exception (topology-validation-error errors)))))
