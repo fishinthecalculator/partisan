@@ -38,19 +38,6 @@
 
             validate-layout))
 
-(define %layout-node
-  ;; A field type accepting any struct value.
-  (letrec ((self
-            (field-type
-             (name 'layout-node)
-             (sanitiser
-              (lambda* (value source)
-                (if (struct? value)
-                    value
-                    (raise-field-type-violation
-                     self value source)))))))
-    self))
-
 (define (record-selector record)
   (define descriptor (record-type-descriptor record))
   (define name (symbol->string (record-type-name descriptor)))
@@ -71,7 +58,7 @@
   (version layout-version %integer
            "DSL version this layout was written against."
            (default 0))
-  (disks layout-disks (list-of %layout-node)
+  (disks layout-disks (list-of %layout)
          "List of disk-selector records (one per physical or virtual disk in
 the layout)."
          (default '())))

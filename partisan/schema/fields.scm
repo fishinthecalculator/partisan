@@ -26,6 +26,7 @@
             %string
             %boolean
             %integer
+            %layout
 
             enumeration
             maybe
@@ -124,6 +125,19 @@ or @code{#f}."
       (if (exact-integer? value)
           value
           (raise-field-type-violation %integer value source))))))
+
+(define %layout
+  ;; A field type accepting any struct value.
+  (letrec ((self
+            (field-type
+             (name 'layout-node)
+             (sanitiser
+              (lambda* (value source)
+                (if (struct? value)
+                    value
+                    (raise-field-type-violation
+                     self value source)))))))
+    self))
 
 ;;;
 ;;; Combinators.
