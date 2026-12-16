@@ -26,6 +26,7 @@
             %string
             %boolean
             %integer
+            %size
             %absolute-file-name
             %layout
 
@@ -121,6 +122,43 @@
       (if (exact-integer? value)
           value
           (raise-exception (field-type-error %integer value source)))))))
+
+;;  Units spelled with an "i" (MiB) are binary (1024-based). The plain "B" forms
+;; (MB) are decimal (1000-based).
+(define %size-unit-multiplier
+  `((B   . 1)
+    (KB  . ,(expt 1000 1)) (KiB . ,(expt 1024 1))
+    (MB  . ,(expt 1000 2)) (MiB . ,(expt 1024 2))
+    (GB  . ,(expt 1000 3)) (GiB . ,(expt 1024 3))
+    (TB  . ,(expt 1000 4)) (TiB . ,(expt 1024 4))
+    (PB  . ,(expt 1000 5)) (PiB . ,(expt 1024 5))))
+
+(define (size-pair->bytes value)
+  "Return the byte count denoted by VALUE a @code{(NUMBER . UNIT)} size pair
+such as @code{(512 . MiB)}, or @code{#f} otherwise."
+  (and (pair? value)
+       (exact-integer? (car value))
+       (>= (car value) 0)
+       (symbol? (cdr value))
+       (let ((multiplier (assq-ref %size-unit-multiplier (cdr value))))
+         (and multiplier (* (car value) multiplier)))))
+
+;; The size field type accepts a byte count, a @code{(NUMBER . UNIT)}
+;; pair normalised to bytes, or the symbol 'remaining.
+(define %size
+  (letrec ((self
+            (field-type
+             (name 'size)
+             (sanitiser
+              (lambda* (value source)
+                (cond
+                 ((eq? value 'remaining) value)
+                 ((and (exact-integer? value) (>= value 0)) value)
+                 ((size-pair->bytes value) => (lambda (bytes) bytes))
+                 (else
+                  (raise-exception (field-type-error self value source))))))
+             (example '(512 . MiB)))))
+    self))
 
 (define %absolute-file-name
   ;; A string that begins with a forward slash.
