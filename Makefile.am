@@ -51,9 +51,9 @@ SCM_LOG_DRIVER =                                \
   $(GUILE) --no-auto-compile -e main            \
       $(top_srcdir)/build-aux/test-driver.scm
 
-# Tell 'build-aux/test-driver.scm' to display only source file names,
-# not indivdual test names.
-AM_SCM_LOG_DRIVER_FLAGS = --brief=yes
+# Tell build-aux/test-driver.scm to stream each test name and its outcome,
+# not just the per-file summary.
+AM_SCM_LOG_DRIVER_FLAGS = --brief=no
 
 AM_SCM_LOG_FLAGS = --no-auto-compile -L "$(top_srcdir)"
 

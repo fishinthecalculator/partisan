@@ -192,15 +192,45 @@ cycle."
     (_
      (raise-exception (unknown-walk-mode-error mode)))))
 
+;; The sorting requirement is the one Guix' installer meets with
+;; sort-partitions (gnu/installer/parted.scm): partitions are
+;; mounted "so that the more nested mount-point comes last", and
+;; unmounted in the reverse order.  Here the key is the component count
+;; of the path each node's <storage> declares through mount-path, and
+;; the sort is stable, so nodes attaching at no path and nodes with
+;; equally deep targets keep their dependency order.
+(define (mount-path-depth node)
+  "Return the nesting depth of the path NODE's mount action attaches
+at: 0 when it attaches at no path, 1 for @code{\"/\"}, one more for
+each further path component."
+  (define strategy (try-find-storage-for-record node))
+  (define path (and strategy ((storage-mount-path strategy) node)))
+  (if (string? path)
+      (+ 1 (length (remove string-null? (string-split path #\/))))
+      0))
+
+(define (sort-nodes-for-mount nodes)
+  "Return NODES stable-sorted so shallower mount targets come first."
+  (stable-sort nodes
+               (lambda (left right)
+                 (< (mount-path-depth left) (mount-path-depth right)))))
+
 (define (walk layout runtime mode)
   "Execute LAYOUT's side effects through RUNTIME.  MODE is one
 of @code{'create}, @code{'mount}, @code{'unmount}.  Nodes are visited in
-dependency order (reversed when MODE is @code{'unmount}).
+dependency order; for @code{'mount} they are additionally stable-sorted
+so shallower mount targets attach first, and @code{'unmount} runs the
+same order reversed.
 
 Returns the value of the last node action call."
   (let* ((action (mode->action mode))
          (nodes (topo-sort (collect-nodes layout)))
-         (ordered (if (eq? mode 'unmount) (reverse nodes) nodes)))
+         (attach-ordered (if (memq mode '(mount unmount))
+                             (sort-nodes-for-mount nodes)
+                             nodes))
+         (ordered (if (eq? mode 'unmount)
+                      (reverse attach-ordered)
+                      attach-ordered)))
     (let loop ((remaining ordered) (last #t))
       (match remaining
         (() last)

@@ -8,10 +8,13 @@ rm -rfv build-aux/ Makefile.am configure.ac pre-inst-env.in
 hall build -xf
 
 # Cleanup unused hall artifacts
-rm -fr HACKING README README.org partisan/hconfig.scm guix.scm ChangeLog AUTHORS NEWS INSTALL
+rm -fr HACKING README README.org partisan/hconfig.scm build-aux/test-driver.scm guix.scm ChangeLog AUTHORS NEWS INSTALL
 
-# Restore some files somehome hall does not recognize.
+# Restore some files somehome hall does handle correctly.
 git checkout -- guix.scm
+
+# Restore our changes to the test runner.
+git checkout -- build-aux/test-driver.scm
 
 # Fix configure.ac: hall defaults to gnu but we are foreign
 sed -E -i 's/^(AM_INIT_AUTOMAKE\(\[.*) gnu (.*\]\))$/\1 foreign \2/' configure.ac
@@ -19,5 +22,11 @@ sed -E -i 's/^(AM_INIT_AUTOMAKE\(\[.*) gnu (.*\]\))$/\1 foreign \2/' configure.a
 # Fix Makefile.am: add tests/fixtures to the test driver load path.
 # shellcheck disable=SC2016
 sed -E -i 's|^AM_TESTS_ENVIRONMENT = abs_top_srcdir="\$\(abs_top_srcdir\)"$|AM_TESTS_ENVIRONMENT = abs_top_srcdir="$(abs_top_srcdir)" GUILE_LOAD_PATH="$(abs_top_srcdir)/tests/fixtures$${GUILE_LOAD_PATH:+:}$${GUILE_LOAD_PATH}"|' Makefile.am
+
+# Drive the (customized) test-driver.scm in verbose mode so it streams each
+# test name and its outcome instead of only the per-file summary.
+sed -i 's|^# Tell .build-aux/test-driver.scm. to display only source file names,$|# Tell build-aux/test-driver.scm to stream each test name and its outcome,|' Makefile.am
+sed -i 's|^# not indivdual test names.$|# not just the per-file summary.|' Makefile.am
+sed -i 's|^AM_SCM_LOG_DRIVER_FLAGS = --brief=yes$|AM_SCM_LOG_DRIVER_FLAGS = --brief=no|' Makefile.am
 
 exit 0

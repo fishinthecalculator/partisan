@@ -23,6 +23,7 @@
             storage-tools
             storage-tools-ref
             storage-deps
+            storage-mount-path
             storage-validate
 
             %partisan-storage-path-pattern
@@ -90,6 +91,14 @@
   ;; orders dependencies before dependents.
   (deps storage-deps
         (default (const '())))
+
+  ;; Procedure yielding the absolute path this instance's mount action
+  ;; attaches at (the declared mountpoint of a filesystem, the
+  ;; directory holding a swapfile) or #f when the instance attaches at
+  ;; no path (whole disks, partition tables, swap partitions).
+  ;;   Signature: (self) -> string-or-#f
+  (mount-path storage-mount-path
+              (default (const #f)))
 
   ;; A predicate that returns #t when SELF is well-formed, raises
   ;; otherwise.

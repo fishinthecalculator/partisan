@@ -6,6 +6,7 @@
   #:use-module (gnu packages bash)
   #:use-module (gnu packages guile)
   #:use-module (gnu packages guile-xyz)
+  #:use-module (gnu packages linux)
   #:use-module (gnu packages pkg-config)
   #:use-module (gnu packages texinfo)
   #:use-module (guix build-system gnu)
@@ -48,12 +49,6 @@
      (with-imported-modules `((guix build guile-build-system)
                               ,@%default-gnu-imported-modules)
        #~(modify-phases %standard-phases
-           (replace 'install
-             (lambda _
-               (mkdir-p (string-append #$output "/bin"))
-               (install-file "./scripts/parti"
-                             (string-append #$output "/bin/"))))
-
            (add-after 'install 'wrap-binaries
              (lambda* (#:key inputs #:allow-other-keys)
                (let* ((version (target-guile-effective-version))
@@ -88,7 +83,7 @@
            #:name "partisan-test-utf8-locales")
           pkg-config
           texinfo))
-   (inputs (list bash-minimal guile-3.0-latest))
+   (inputs (list bash-minimal util-linux guile-3.0-latest))
    (propagated-inputs
     (list guile-arguments
           guile-fibers
