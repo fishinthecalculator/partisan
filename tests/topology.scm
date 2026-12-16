@@ -100,6 +100,18 @@
       (layout (disks (list (test-disk (name "d") (partitions (list a b))))))))
     #f))
 
+;; Lay out two partitions where the second requires the first, the
+;; reference typed decomposed (NFD) and the name precomposed (NFC).
+(define (decomposed-reference-layout)
+  (define peach                         ; French, peach, precomposed ê (NFC)
+    (test-partition (name "p\u00eache")))
+  (define grape                         ; Japanese, grape (budou)
+    (test-partition (name "\u3076\u3069\u3046")
+                    (requirement '("pe\u0302che")))) ; French, peach,
+                                                     ; decomposed ê (NFD)
+  (layout (disks (list (test-disk (name "d")
+                                  (partitions (list grape peach)))))))
+
 (define (walk-trace layout mode)
   (define state (mock-state))
   (walk layout (mock-runtime state) mode)
@@ -164,6 +176,11 @@
     (test-equal "resolves dependency edges between non-Latin names"
       (reverse %fruit-chain)
       (partition-names (topo-sort (collect-nodes (fruit-chain-layout)))))
+
+    (test-equal "resolves a decomposed reference to a precomposed name"
+      '("p\u00eache" "\u3076\u3069\u3046")
+      (partition-names
+       (topo-sort (collect-nodes (decomposed-reference-layout)))))
 
     (test-assert "the cycle error names the non-Latin node it reached"
       (string-contains (fruit-cycle-message) "ვაშლი"))

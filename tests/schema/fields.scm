@@ -34,7 +34,17 @@
       "яблоко"                          ; Russian, apple (yabloko)
       "केला")                           ; Hindi, banana (kela)
     (map (lambda (value) (apply-sanitiser %string value))
-         '("تفاح" "苹果" "マンゴー" "ვაშლი" "яблоко" "केला"))))
+         '("تفاح" "苹果" "マンゴー" "ვაშლი" "яблоко" "केला")))
+  (test-equal "normalizes to NFC"
+    "p\u00eache"                       ; French, peach, precomposed ê (NFC)
+    (apply-sanitiser %string "pe\u0302che")) ; French, peach, decomposed ê
+                                             ; (NFD)
+  (test-equal "normalizes non-Latin text to NFC"
+    "\u3076\u3069\u3046"              ; Japanese, grape (budou), precomposed
+                                        ; ぶ
+    (apply-sanitiser %string "\u3075\u3099\u3069\u3046"))) ; Japanese, grape
+                                                         ; (budou), ふ and a
+                                                         ; combining dakuten
 
 (test-group "%absolute-file-name"
   (test-equal "accepts an absolute file name"
@@ -52,6 +62,34 @@
     (apply-sanitiser %absolute-file-name ""))
   (test-error "rejects a symbol" &field-type-violation
     (apply-sanitiser %absolute-file-name '/dev/sda)))
+
+(test-group "%relative-file-name"
+  (test-equal "accepts a relative file name"
+    "@home"
+    (apply-sanitiser %relative-file-name "@home"))
+  (test-equal "keeps a decomposed file name as written"
+    "@pe\u0302che"                     ; French, peach, decomposed ê (NFD)
+    (apply-sanitiser %relative-file-name "@pe\u0302che"))
+  (test-equal "accepts non-Latin components unchanged"
+    "@苹果/ვაშლი"                       ; Chinese, apple (pingguo); Georgian,
+                                        ; apple (vashli)
+    (apply-sanitiser %relative-file-name "@苹果/ვაშლი"))
+  (test-error "rejects an absolute file name" &field-type-violation
+    (apply-sanitiser %relative-file-name "/@home"))
+  (test-error "rejects the empty string" &field-type-violation
+    (apply-sanitiser %relative-file-name ""))
+  (test-error "rejects a symbol" &field-type-violation
+    (apply-sanitiser %relative-file-name '@home)))
+
+(test-group "%argument"
+  (test-equal "keeps a decomposed argument as written"
+    "subvol=@pe\u0302che"              ; French, peach, decomposed ê (NFD)
+    (apply-sanitiser %argument "subvol=@pe\u0302che"))
+  (test-equal "accepts non-Latin text unchanged"
+    "LABEL=تفاح"                        ; Arabic, apple (tuffah)
+    (apply-sanitiser %argument "LABEL=تفاح"))
+  (test-error "rejects a symbol" &field-type-violation
+    (apply-sanitiser %argument 'noatime)))
 
 (test-group "%boolean"
   (test-equal "accepts #t"

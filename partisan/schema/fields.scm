@@ -30,6 +30,8 @@
             %integer
             %size
             %absolute-file-name
+            %relative-file-name
+            %argument
             %layout
 
             enumeration
@@ -114,13 +116,18 @@ wires into every field."
           (raise-exception (field-type-error %symbol value source)))))
    (example 'name)))
 
+;; Text such as names and labels, which partisan compares for equality.
+;; It is normalized to NFC, so text that looks the same compares equal
+;; however it was typed.  File names and command line arguments are
+;; bytes for the kernel and must not be normalized: use
+;; %absolute-file-name, %relative-file-name or %argument for them.
 (define %string
   (field-type
    (name 'string)
    (sanitiser
     (lambda* (value source)
       (if (string? value)
-          value
+          (string-normalize-nfc value)
           (raise-exception (field-type-error %string value source)))))
    (example "value")))
 
@@ -193,6 +200,33 @@ wires into every field."
           value
           (raise-exception
            (field-type-error %absolute-file-name value source)))))))
+
+(define %relative-file-name
+  ;; A non-empty string that does not begin with a forward slash, kept
+  ;; as written.
+  (field-type
+   (name 'relative-file-name)
+   (sanitiser
+    (lambda* (value source)
+      (if (and (string? value)
+               (not (string-null? value))
+               (not (eqv? (string-ref value 0) #\/)))
+          value
+          (raise-exception
+           (field-type-error %relative-file-name value source)))))
+   (example "@home")))
+
+(define %argument
+  ;; A command line argument, such as a mount or mkfs option, kept as
+  ;; written.
+  (field-type
+   (name 'argument)
+   (sanitiser
+    (lambda* (value source)
+      (if (string? value)
+          value
+          (raise-exception (field-type-error %argument value source)))))
+   (example "noatime")))
 
 (define %layout
   ;; A field type accepting any struct value.
