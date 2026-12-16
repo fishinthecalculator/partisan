@@ -2,6 +2,7 @@
 ;;; Copyright © 2026 Giacomo Leidi <therewasa@fishinthecalculator.me>
 
 (define-module (partisan utils)
+  #:use-module (ice-9 exceptions)
   #:use-module (ice-9 textual-ports)
   #:export (set-port-nonblocking!
             read-file
@@ -17,14 +18,19 @@ read suspends the current fiber instead of the OS thread."
   "Return the contents of PATH as a string, or @code{#f} when PATH cannot
 be opened, it does not exist or is unreadable."
   (false-if-exception
-   (call-with-input-file path get-string-all)))
+   (call-with-input-file path get-string-all #:encoding "UTF-8")))
 
 (define (remove-file* path)
   "Remove PATH, treating its absence as success — the semantics of
 @command{rm -f}.  Any other failure (a permission error, say) is raised.
 Returns an unspecified value."
-  (catch 'system-error
+  (define (absent-file-error? exception)
+    (and (eq? 'system-error (exception-kind exception))
+         (= ENOENT (system-error-errno
+                    (cons 'system-error (exception-args exception))))))
+  (with-exception-handler
+      (lambda (exception)
+        (unless (absent-file-error? exception)
+          (raise-exception exception)))
     (lambda () (delete-file path))
-    (lambda (key . args)
-      (unless (= ENOENT (system-error-errno (cons key args)))
-        (apply throw key args)))))
+    #:unwind? #t))
