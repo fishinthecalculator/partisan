@@ -32,13 +32,13 @@ Return the empty list when DIRECTORY does not exist or is not a directory."
                         '() directory stat)
       '()))
 
+;; Convert FILE, a file name under ROOT, to a Guile module name.
 (define (file->module-name file root)
-  "Convert FILE, a file name under ROOT, to a Guile module name."
-  (let* ((name (substring file (string-length root)))
-         (no-extension (string-drop-right name 4))    ; strip ".scm"
-         (parts (filter (negate string-null?)
-                        (string-split no-extension #\/))))
-    (map string->symbol parts)))
+  (define name (substring file (string-length root)))
+  (define no-extension (string-drop-right name 4))    ; strip ".scm"
+  (define parts (filter (negate string-null?)
+                        (string-split no-extension #\/)))
+  (map string->symbol parts))
 
 (define* (all-modules path #:key (warn (const #t)))
   "Return the interfaces of every Scheme module under PATH, a list whose
@@ -69,24 +69,24 @@ skipped."
 MODULES, using INIT as the initial value of RESULT.  It is guaranteed to
 never traverse the same object twice.  Unbound exported variables are
 folded over as @code{#f}."
-  (let module-loop ((modules modules)
-                    (result init)
-                    (seen vlist-null))
+  (define (module-values module)
+    (module-map (lambda (symbol variable)
+                  (false-if-exception
+                   (variable-ref variable)))
+                module))
+  (define (value-loop values rest-modules result seen)
+    (match values
+      (() (module-loop rest-modules result seen))
+      ((value . rest-values)
+       (if (vhash-assq value seen)
+           (value-loop rest-values rest-modules result seen)
+           (value-loop rest-values
+                       rest-modules
+                       (proc value result)
+                       (vhash-consq value #t seen))))))
+  (define (module-loop modules result seen)
     (match modules
       (() result)
       ((module . rest-modules)
-       (let value-loop ((values
-                         (module-map (lambda (symbol variable)
-                                       (false-if-exception
-                                        (variable-ref variable)))
-                                     module))
-                        (result result)
-                        (seen seen))
-         (match values
-           (() (module-loop rest-modules result seen))
-           ((value . rest-values)
-            (if (vhash-assq value seen)
-                (value-loop rest-values result seen)
-                (value-loop rest-values
-                            (proc value result)
-                            (vhash-consq value #t seen))))))))))
+       (value-loop (module-values module) rest-modules result seen))))
+  (module-loop modules init vlist-null))
