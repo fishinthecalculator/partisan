@@ -15,7 +15,8 @@
             &exception-with-field-name
             make-exception-with-field-name
             exception-with-field-name?
-            exception-field-name))
+            exception-field-name
+            exception-with-field-name-error))
 
 (define-exception-type &partisan-error &error
   make-partisan-error partisan-error?)
@@ -32,3 +33,9 @@
 (define-exception-type &exception-with-field-name &partisan-error
   make-exception-with-field-name exception-with-field-name?
   (field-name exception-field-name))
+
+(define (exception-with-field-name-error exception field-name)
+  "Return EXCEPTION extended with an @code{&exception-with-field-name}
+naming FIELD-NAME.  EXCEPTION already carries its message and origin."
+  (make-exception exception
+                  (make-exception-with-field-name field-name)))

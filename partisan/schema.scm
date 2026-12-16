@@ -105,11 +105,9 @@ where it's used."
               clauses))
 
     (define (lookup-clause keyword clauses)
-      (let loop ((remaining clauses))
-        (cond ((null? remaining) #f)
-              ((clause-keyword? (car remaining) (list keyword))
-               (car remaining))
-              (else (loop (cdr remaining))))))
+      (find (lambda (clause)
+              (clause-keyword? clause (list keyword)))
+            clauses))
 
     (define (clause-arg keyword clauses)
       (define clause (lookup-clause keyword clauses))
@@ -183,19 +181,24 @@ where it's used."
          (build-sanitiser-definition sanitiser-name field-name
                                      type-expression source-location))))
 
+    (define (build-from-specs field-specs)
+      ;; Return the record clauses, schema-field forms and sanitiser
+      ;; definitions of FIELD-SPECS as three lists.
+      (define sanitiser-names (generate-temporaries field-specs))
+      (define built (map (lambda (field-spec sanitiser-name)
+                           (receive values-list
+                               (build-from-spec field-spec sanitiser-name)
+                             values-list))
+                         field-specs sanitiser-names))
+      (values (map first built)
+              (map second built)
+              (map third built)))
+
     (syntax-case stx ()
       ((_ record-type-descriptor constructor maker predicate schema-name
           field-spec ...)
-       (let* ((field-specs (clauses->list #'(field-spec ...)))
-              (sanitiser-names (generate-temporaries field-specs))
-              (built (map (lambda (field-spec sanitiser-name)
-                            (receive values-list
-                                (build-from-spec field-spec sanitiser-name)
-                              values-list))
-                          field-specs sanitiser-names))
-              (record-clauses (map first  built))
-              (schema-field-forms (map second built))
-              (sanitiser-definitions (map third built)))
+       (receive (record-clauses schema-field-forms sanitiser-definitions)
+           (build-from-specs (clauses->list #'(field-spec ...)))
          (with-syntax (((record-clause ...) record-clauses)
                        ((schema-field-form ...) schema-field-forms)
                        ((sanitiser-definition ...) sanitiser-definitions))

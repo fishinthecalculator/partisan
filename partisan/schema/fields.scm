@@ -5,6 +5,8 @@
   #:use-module (partisan errors)
   #:use-module (guix-lib guix records)
   #:use-module (ice-9 exceptions)
+  #:use-module (ice-9 format)
+  #:use-module (ice-9 match)
   #:export (%unset
             unset?
 
@@ -92,8 +94,7 @@ wires into every field."
    (lambda (exception)
      (raise-exception
       (if (field-type-violation? exception)
-          (make-exception exception
-                          (make-exception-with-field-name field-name))
+          (exception-with-field-name-error exception field-name)
           exception)))
    (lambda ()
      ((field-type-sanitiser field-type) value source))
@@ -151,60 +152,58 @@ wires into every field."
     (TB  . ,(expt 1000 4)) (TiB . ,(expt 1024 4))
     (PB  . ,(expt 1000 5)) (PiB . ,(expt 1024 5))))
 
+;; Return the byte count denoted by VALUE a (NUMBER . UNIT) size pair
+;; such as (512 . MiB), or #f otherwise.
 (define (size-pair->bytes value)
-  "Return the byte count denoted by VALUE a @code{(NUMBER . UNIT)} size pair
-such as @code{(512 . MiB)}, or @code{#f} otherwise."
+  (define (unit->bytes count unit)
+    (define multiplier (assq-ref %size-unit-multiplier unit))
+    (and multiplier (* count multiplier)))
   (and (pair? value)
        (exact-integer? (car value))
        (>= (car value) 0)
        (symbol? (cdr value))
-       (let ((multiplier (assq-ref %size-unit-multiplier (cdr value))))
-         (and multiplier (* (car value) multiplier)))))
+       (unit->bytes (car value) (cdr value))))
 
 ;; The size field type accepts a byte count, a @code{(NUMBER . UNIT)}
 ;; pair normalised to bytes, or the symbol 'remaining.
 (define %size
-  (letrec ((self
-            (field-type
-             (name 'size)
-             (sanitiser
-              (lambda* (value source)
-                (cond
-                 ((eq? value 'remaining) value)
-                 ((and (exact-integer? value) (>= value 0)) value)
-                 ((size-pair->bytes value) => (lambda (bytes) bytes))
-                 (else
-                  (raise-exception (field-type-error self value source))))))
-             (example '(512 . MiB)))))
-    self))
+  (field-type
+   (name 'size)
+   (sanitiser
+    (lambda* (value source)
+      (define (byte-count? value)
+        (and (exact-integer? value) (>= value 0)))
+      (match value
+        ('remaining value)
+        ((? byte-count?) value)
+        (_
+         (or (size-pair->bytes value)
+             (raise-exception (field-type-error %size value source)))))))
+   (example '(512 . MiB))))
 
 (define %absolute-file-name
   ;; A string that begins with a forward slash.
-  (letrec ((self
-            (field-type
-             (name 'absolute-file-name)
-             (sanitiser
-              (lambda* (value source)
-                (if (and (string? value)
-                         (not (string-null? value))
-                         (eqv? (string-ref value 0) #\/))
-                    value
-                    (raise-exception
-                     (field-type-error self value source))))))))
-    self))
+  (field-type
+   (name 'absolute-file-name)
+   (sanitiser
+    (lambda* (value source)
+      (if (and (string? value)
+               (not (string-null? value))
+               (eqv? (string-ref value 0) #\/))
+          value
+          (raise-exception
+           (field-type-error %absolute-file-name value source)))))))
 
 (define %layout
   ;; A field type accepting any struct value.
-  (letrec ((self
-            (field-type
-             (name 'layout-node)
-             (sanitiser
-              (lambda* (value source)
-                (if (struct? value)
-                    value
-                    (raise-exception
-                     (field-type-error self value source))))))))
-    self))
+  (field-type
+   (name 'layout-node)
+   (sanitiser
+    (lambda* (value source)
+      (if (struct? value)
+          value
+          (raise-exception
+           (field-type-error %layout value source)))))))
 
 ;;;
 ;;; Combinators.
@@ -223,18 +222,21 @@ rather than
 @lisp
 (enumeration 'raid0 'raid1 'mirror)
 @end lisp"
-  (let ((allowed '(value ...)))
-    (letrec ((self
-              (field-type
-               (name (cons 'enumeration allowed))
-               (sanitiser
-                (lambda* (input source)
-                  (if (and (symbol? input)
-                           (memq input allowed))
-                      input
-                      (raise-exception
-                       (field-type-error self input source))))))))
-      self)))
+  (make-enumeration '(value ...)))
+
+;; Return a field type accepting any of the symbols in ALLOWED.
+(define (make-enumeration allowed)
+  (define enumeration-field-type
+    (field-type
+     (name (cons 'enumeration allowed))
+     (sanitiser
+      (lambda* (input source)
+        (if (and (symbol? input)
+                 (memq input allowed))
+            input
+            (raise-exception
+             (field-type-error enumeration-field-type input source)))))))
+  enumeration-field-type)
 
 (define (maybe inner-field-type)
   "Return a field type accepting either @code{%unset} or any value the
@@ -252,19 +254,19 @@ the outer call, the source is propagated to the inner sanitiser."
   "Return a field type accepting a list whose elements all pass
 INNER-FIELD-TYPE's sanitiser.  The same source is forwarded
 to each element's sanitiser."
-  (letrec ((self
-            (field-type
-             (name (list 'list-of (field-type-name inner-field-type)))
-             (sanitiser
-              (lambda* (value source)
-                (if (list? value)
-                    (map (lambda (element)
-                           ((field-type-sanitiser inner-field-type)
-                            element source))
-                         value)
-                    (raise-exception
-                     (field-type-error self value source))))))))
-    self))
+  (define list-field-type
+    (field-type
+     (name (list 'list-of (field-type-name inner-field-type)))
+     (sanitiser
+      (lambda* (value source)
+        (if (list? value)
+            (map (lambda (element)
+                   ((field-type-sanitiser inner-field-type)
+                    element source))
+                 value)
+            (raise-exception
+             (field-type-error list-field-type value source)))))))
+  list-field-type)
 
 (define-syntax apply-sanitiser
   (lambda (stx)
@@ -276,10 +278,9 @@ value when set."
       ((_ field-type value)
        #'(apply-sanitiser field-type value #f))
       ((_ field-type value source)
-       (let ((src (or (syntax-source #'value)
-                      (syntax-source stx))))
-         (with-syntax ((source-properties
-                        (datum->syntax stx src)))
-           #'((field-type-sanitiser field-type)
-              value
-              (or source 'source-properties))))))))
+       (with-syntax ((source-properties
+                      (datum->syntax stx (or (syntax-source #'value)
+                                             (syntax-source stx)))))
+         #'((field-type-sanitiser field-type)
+            value
+            (or source 'source-properties)))))))
