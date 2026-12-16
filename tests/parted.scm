@@ -8,6 +8,8 @@
   #:use-module (partisan parted operations)
   #:use-module (partisan runtime)
   #:use-module (partisan schema fields)
+  #:use-module ((tests helpers runtime)
+                #:select (call-with-mock-state))
   #:use-module (guix-lib guix records)
   #:use-module (ice-9 exceptions)
   #:use-module (ice-9 match)
@@ -77,9 +79,6 @@
           (and (>= (length command) 2)
                (string=? (second command) verb)))
         commands))
-
-(define (call-with-mock-state proc)
-  (proc (mock-state)))
 
 (define %guix-system-table
   (gpt-table

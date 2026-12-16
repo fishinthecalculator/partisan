@@ -9,14 +9,13 @@
   #:use-module (partisan topology errors)
   #:use-module (partisan types test-disk)
   #:use-module (partisan types test-partition)
+  #:use-module ((tests helpers files)
+                #:select (%fixture-storage-path))
   #:use-module (ice-9 exceptions)
   #:use-module (ice-9 match)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-64))
 
-
-(define %fixture-storage-path
-  (list (string-append (or (getenv "abs_top_srcdir") ".") "/tests/fixtures")))
 
 (define (chain-of names)
   (match names

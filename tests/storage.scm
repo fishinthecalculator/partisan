@@ -6,14 +6,11 @@
   #:use-module (partisan schema)
   #:use-module (partisan schema fields)
   #:use-module (partisan storage)
+  #:use-module ((tests helpers files)
+                #:select (%fixture-storage-path))
   #:use-module (ice-9 exceptions)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-64))
-
-;; The fixture storages in tests/fixtures.  The test environment puts
-;; that directory on GUILE_LOAD_PATH, so their modules resolve.
-(define %fixture-storage-path
-  (list (string-append (or (getenv "abs_top_srcdir") ".") "/tests/fixtures")))
 
 (test-begin "types")
 

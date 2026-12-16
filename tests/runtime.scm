@@ -3,14 +3,13 @@
 
 (define-module (tests runtime)
   #:use-module (partisan runtime)
+  #:use-module ((tests helpers runtime)
+                #:select (call-with-mock-state))
   #:use-module (ice-9 format)
   #:use-module (ice-9 receive)
   #:use-module (rnrs bytevectors)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-64))
-
-(define (call-with-mock-state proc)
-  (proc (mock-state)))
 
 (define (mock-states-isolated?)
   (define state-a (mock-state))

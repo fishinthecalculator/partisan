@@ -84,6 +84,10 @@ info_TEXINFOS =
 
 EXTRA_DIST = README.md \
              COPYING \
+             tests/helpers/runtime.scm \
+             tests/helpers/files.scm \
+             tests/helpers/types/gpt.scm \
+             tests/helpers/types/swap.scm \
              tests/fixtures/partisan/types/test-partition.scm \
              tests/fixtures/partisan/types/test-disk.scm \
              tests/fixtures/discovery/maddy-ferguson \

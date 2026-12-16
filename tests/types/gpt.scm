@@ -6,6 +6,8 @@
   #:use-module (partisan storage)
   #:use-module (partisan types gpt)
   #:use-module (partisan types partition)
+  #:use-module ((tests helpers types gpt)
+                #:select (build-gpt %matching-gpt-json))
   #:use-module (ice-9 exceptions)
   #:use-module (ice-9 receive)
   #:use-module (srfi srfi-13)
@@ -15,31 +17,12 @@
 ;;; idempotency probe: a matching table must be recognized and the commit
 ;;; skipped.
 
-(define* (build-gpt #:key (device "/dev/sda") (name "main-gpt")
-                    (esp-name "esp") (root-name "root"))
-  ;; Two explicit-sector partitions; the resolved <partition-spec>
-  ;; tuples are (1 ESP-NAME 2048 22527) and (2 ROOT-NAME 22528 480127).
-  (gpt (name name) (device device)
-       (partitions
-        (list
-         (partition (name esp-name) (number 1)
-                    (start-sector 2048) (end-sector 22527)
-                    (filesystem-type-name "fat32"))
-         (partition (name root-name) (number 2)
-                    (start-sector 22528) (end-sector 480127)
-                    (filesystem-type-name "ext4"))))))
-
-;; START is in 512-byte sectors and SIZE in bytes, matching 'build-gpt'.
-;; lsblk renders absent columns, such as PARTLABEL on the disk, as null.
-(define %matching-json
-  "{\"blockdevices\":[{\"path\":\"/dev/sda\",\"type\":\"disk\",\"pttype\":\"gpt\",\"partlabel\":null,\"partn\":null,\"start\":null,\"size\":512000000,\"log-sec\":512,\"children\":[{\"path\":\"/dev/sda1\",\"type\":\"part\",\"pttype\":\"gpt\",\"partlabel\":\"esp\",\"partn\":1,\"start\":2048,\"size\":10485760,\"log-sec\":512},{\"path\":\"/dev/sda2\",\"type\":\"part\",\"pttype\":\"gpt\",\"partlabel\":\"root\",\"partn\":2,\"start\":22528,\"size\":234291200,\"log-sec\":512}]}]}")
-
 ;; Same disk but carrying a single partition: a count mismatch against
 ;; build-gpt's two, so the table does not match.
 (define %mismatching-json
   "{\"blockdevices\":[{\"path\":\"/dev/sda\",\"type\":\"disk\",\"pttype\":\"gpt\",\"partlabel\":null,\"partn\":null,\"start\":null,\"size\":512000000,\"log-sec\":512,\"children\":[{\"path\":\"/dev/sda1\",\"type\":\"part\",\"pttype\":\"gpt\",\"partlabel\":\"esp\",\"partn\":1,\"start\":2048,\"size\":10485760,\"log-sec\":512}]}]}")
 
-;; %matching-json with the esp label written decomposed (NFD) by
+;; %matching-gpt-json with the esp label written decomposed (NFD) by
 ;; another tool: French, peach (pêche).
 (define %decomposed-label-json
   "{\"blockdevices\":[{\"path\":\"/dev/sda\",\"type\":\"disk\",\"pttype\":\"gpt\",\"partlabel\":null,\"partn\":null,\"start\":null,\"size\":512000000,\"log-sec\":512,\"children\":[{\"path\":\"/dev/sda1\",\"type\":\"part\",\"pttype\":\"gpt\",\"partlabel\":\"pe\u0302che\",\"partn\":1,\"start\":2048,\"size\":10485760,\"log-sec\":512},{\"path\":\"/dev/sda2\",\"type\":\"part\",\"pttype\":\"gpt\",\"partlabel\":\"root\",\"partn\":2,\"start\":22528,\"size\":234291200,\"log-sec\":512}]}]}")
@@ -54,7 +37,7 @@
 
 (define %fruit-device "/dev/disk/by-id/バナナ")  ; Japanese, banana (banana)
 
-;; %matching-json with non-Latin partition labels and device paths, as
+;; %matching-gpt-json with non-Latin partition labels and device paths, as
 ;; lsblk --json prints them: raw UTF-8, not escaped.
 (define %fruit-matching-json
   "{\"blockdevices\":[{\"path\":\"/dev/disk/by-id/バナナ\",\"type\":\"disk\",\"pttype\":\"gpt\",\"partlabel\":null,\"partn\":null,\"start\":null,\"size\":512000000,\"log-sec\":512,\"children\":[{\"path\":\"/dev/disk/by-id/バナナ1\",\"type\":\"part\",\"pttype\":\"gpt\",\"partlabel\":\"ვაშლი\",\"partn\":1,\"start\":2048,\"size\":10485760,\"log-sec\":512},{\"path\":\"/dev/disk/by-id/バナナ2\",\"type\":\"part\",\"pttype\":\"gpt\",\"partlabel\":\"تفاح\",\"partn\":2,\"start\":22528,\"size\":234291200,\"log-sec\":512}]}]}")
@@ -77,7 +60,7 @@
     (receive (state) (mock-state)
       (parameterize ((current-warning-port (open-output-string)))
         ((storage-actions-ref gpt-storage 'create)
-         (build-gpt) (probe-runtime state %matching-json)))
+         (build-gpt) (probe-runtime state %matching-gpt-json)))
       ;; Skip means no libparted commit — the probe is the only call.
       (mock-state-replay state)))
 
@@ -86,7 +69,7 @@
       (define warnings (open-output-string))
       (parameterize ((current-warning-port warnings))
         ((storage-actions-ref gpt-storage 'create)
-         (build-gpt) (probe-runtime state %matching-json)))
+         (build-gpt) (probe-runtime state %matching-gpt-json)))
       (string-contains (get-output-string warnings) "/dev/sda")))
 
   (test-assert "a differing on-disk table is not skipped"

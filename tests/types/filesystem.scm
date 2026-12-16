@@ -7,6 +7,8 @@
   #:use-module (partisan schema fields)
   #:use-module (partisan storage)
   #:use-module (partisan types filesystem)
+  #:use-module ((tests helpers runtime)
+                #:select (capture-yields destroy-mock blkid-of))
   #:use-module (ice-9 exceptions)
   #:use-module (ice-9 receive)
   #:use-module (srfi srfi-64))
@@ -27,18 +29,6 @@
                  (uuid uuid)
                  (mkfs-options mkfs-options)))
    extras))
-
-;; Return a CAPTURE-RETURNS callback that always reports STDOUT and
-;; empty stderr at exit 0; matches the shape of @code{mock-runtime}'s
-;; @code{#:capture-returns} contract.
-(define (capture-yields stdout)
-  (lambda (_) (values 0 stdout "")))
-
-(define* (destroy-mock state #:key (capture-returns (capture-yields "")))
-  (runtime
-   (inherit (mock-runtime state #:capture-returns capture-returns))
-   (root-mount "/")
-   (destroy? #t)))
 
 (test-begin "types/filesystem")
 
@@ -93,16 +83,13 @@
   (test-eq "name field is the selector symbol"
     'filesystem (storage-name filesystem-storage)))
 
-(define (blkid-of device)
-  (list "blkid" "-o" "export" device))
-
 (test-group "create"
   (test-equal "ext4 emits a mkfs.ext4 argv"
     `(,(blkid-of "/dev/sda2") ("mkfs.ext4" "-F" "/dev/sda2"))
     (receive (state) (mock-state)
       ((storage-actions-ref filesystem-storage 'create)
        (build-filesystem #:format 'ext4)
-       (destroy-mock state))
+       (destroy-mock state #:root-mount "/"))
       (mock-state-replay state)))
 
   (test-equal "vfat emits a mkfs.vfat -F 32 argv"
@@ -110,7 +97,7 @@
     (receive (state) (mock-state)
       ((storage-actions-ref filesystem-storage 'create)
        (build-filesystem #:format 'vfat #:device "/dev/sda1")
-       (destroy-mock state))
+       (destroy-mock state #:root-mount "/"))
       (mock-state-replay state)))
 
   (test-equal "uuid pins the ext4 identity with -U"
@@ -121,7 +108,7 @@
       ((storage-actions-ref filesystem-storage 'create)
        (build-filesystem
         #:uuid "12345678-1234-1234-1234-123456789abc")
-       (destroy-mock state))
+       (destroy-mock state #:root-mount "/"))
       (mock-state-replay state)))
 
   (test-equal "uuid pins the vfat volume identifier with -i"
@@ -131,7 +118,7 @@
       ((storage-actions-ref filesystem-storage 'create)
        (build-filesystem #:format 'vfat #:device "/dev/sda1"
                          #:uuid "1234ABCD")
-       (destroy-mock state))
+       (destroy-mock state #:root-mount "/"))
       (mock-state-replay state)))
 
   (test-equal "mkfs-options are appended verbatim before the device"
@@ -143,7 +130,7 @@
        (build-filesystem
         #:mkfs-options
         '("-E" "hash_seed=99999999-8888-7777-6666-555555555555"))
-       (destroy-mock state))
+       (destroy-mock state #:root-mount "/"))
       (mock-state-replay state)))
 
   (test-equal "a non-Latin device and label reach mkfs byte-exact"
@@ -154,7 +141,7 @@
       ((storage-actions-ref filesystem-storage 'create)
        (build-filesystem #:device "/dev/disk/by-partlabel/تفاح"
                          #:mkfs-options '("-L" "ვაშლი"))
-       (destroy-mock state))
+       (destroy-mock state #:root-mount "/"))
       (mock-state-replay state)))
 
   (test-assert "non-destroy? runtime refuses create before probing"
@@ -173,7 +160,7 @@
       (parameterize ((current-warning-port (open-output-string)))
         ((storage-actions-ref filesystem-storage 'create)
          (build-filesystem #:format 'ext4)
-         (destroy-mock state
+         (destroy-mock state #:root-mount "/"
                        #:capture-returns
                        (capture-yields "DEVNAME=/dev/sda2\nTYPE=ext4\n"))))
       (mock-state-replay state)))
@@ -184,7 +171,7 @@
       (parameterize ((current-warning-port warning))
         ((storage-actions-ref filesystem-storage 'create)
          (build-filesystem #:format 'ext4)
-         (destroy-mock state
+         (destroy-mock state #:root-mount "/"
                        #:capture-returns
                        (capture-yields "DEVNAME=/dev/sda2\nTYPE=ext4\n"))))
       (string-contains (get-output-string warning) "skipping")))
@@ -198,7 +185,7 @@
         ((storage-actions-ref filesystem-storage 'create)
          (build-filesystem #:uuid "12345678-1234-1234-1234-123456789abc")
          (destroy-mock
-          state
+          state #:root-mount "/"
           #:capture-returns
           (capture-yields
            "DEVNAME=/dev/sda2\nTYPE=ext4\n\
@@ -212,7 +199,7 @@ UUID=00000000-0000-0000-0000-000000000000\n"))))
        (build-filesystem #:format 'ext4)
        (runtime
         (inherit
-         (destroy-mock state
+         (destroy-mock state #:root-mount "/"
                        #:capture-returns
                        (capture-yields "DEVNAME=/dev/sda2\nTYPE=ext4\n")))
         (force? #t)))
@@ -225,7 +212,7 @@ UUID=00000000-0000-0000-0000-000000000000\n"))))
     (receive (state) (mock-state)
       ((storage-actions-ref filesystem-storage 'mount)
        (build-filesystem)
-       (destroy-mock state))
+       (destroy-mock state #:root-mount "/"))
       (mock-state-replay state)))
 
   (test-equal "create-mount-point? #f omits the mkdir"
@@ -233,7 +220,7 @@ UUID=00000000-0000-0000-0000-000000000000\n"))))
     (receive (state) (mock-state)
       ((storage-actions-ref filesystem-storage 'mount)
        (build-filesystem #:create-mount-point? #f)
-       (destroy-mock state))
+       (destroy-mock state #:root-mount "/"))
       (mock-state-replay state)))
 
   (test-equal "mount-options are joined with commas"
@@ -242,7 +229,7 @@ UUID=00000000-0000-0000-0000-000000000000\n"))))
     (receive (state) (mock-state)
       ((storage-actions-ref filesystem-storage 'mount)
        (build-filesystem #:mount-options '("noatime" "nodiratime"))
-       (destroy-mock state))
+       (destroy-mock state #:root-mount "/"))
       (mock-state-replay state))))
 
 (test-group "procfs-mounted-at?"
@@ -277,7 +264,7 @@ UUID=00000000-0000-0000-0000-000000000000\n"))))
     '(("umount" "/mnt"))
     (receive (state) (mock-state)
       ((storage-actions-ref filesystem-storage 'unmount)
-       (build-filesystem) (destroy-mock state))
+       (build-filesystem) (destroy-mock state #:root-mount "/"))
       (mock-state-replay state))))
 
 (test-group "root-mount prepending"

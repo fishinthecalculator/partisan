@@ -100,6 +100,13 @@
          ((directory
            "tests"
            ((directory
+             "helpers"
+             ((scheme-file "runtime")
+              (scheme-file "files")
+              (directory
+               "types"
+               ((scheme-file "gpt") (scheme-file "swap")))))
+            (directory
              "fixtures"
              ((directory
                "partisan"

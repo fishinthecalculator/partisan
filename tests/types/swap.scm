@@ -7,30 +7,13 @@
   #:use-module (partisan schema fields)
   #:use-module (partisan storage)
   #:use-module (partisan types swap)
+  #:use-module ((tests helpers runtime)
+                #:select (capture-yields destroy-mock blkid-of))
+  #:use-module ((tests helpers types swap)
+                #:select (build-swap))
   #:use-module (ice-9 exceptions)
   #:use-module (ice-9 receive)
   #:use-module (srfi srfi-64))
-
-(define (build-swap . extras)
-  (apply
-   (lambda* (#:key (name "swap")
-                   (device "/dev/sda3")
-                   (priority %unset)
-                   (discard-policy %unset)
-                   (uuid %unset))
-     (swap (name name) (device device)
-           (priority priority)
-           (discard-policy discard-policy)
-           (uuid uuid)))
-   extras))
-
-(define (capture-yields stdout)
-  (lambda (_) (values 0 stdout "")))
-
-(define* (destroy-mock state #:key (capture-returns (capture-yields "")))
-  (runtime
-   (inherit (mock-runtime state #:capture-returns capture-returns))
-   (destroy? #t)))
 
 (test-begin "types/swap")
 
@@ -57,9 +40,6 @@
 (test-group "swap-storage"
   (test-eq "name field is the selector symbol"
     'swap (storage-name swap-storage)))
-
-(define (blkid-of device)
-  (list "blkid" "-o" "export" device))
 
 (test-group "create"
   (test-equal "destroy? runtime emits mkswap on the device"
