@@ -59,13 +59,22 @@
             (scheme-file "discovery")
             (scheme-file "runtime")
             (scheme-file "log")
-            (directory "tools" ((scheme-file "util-linux")))
+            (scheme-file "introspection")
+            (directory
+             "tools"
+             ((scheme-file "util-linux")
+              (scheme-file "coreutils")
+              (scheme-file "e2fsprogs")
+              (scheme-file "xfsprogs")
+              (scheme-file "btrfs-progs")
+              (scheme-file "dosfstools")))
             (directory
              "types"
              ((scheme-file "disk")
               (scheme-file "partition")
               (directory "gpt" ((scheme-file "errors")))
-              (scheme-file "gpt")))))))
+              (scheme-file "gpt")
+              (scheme-file "filesystem")))))))
         (tests ((directory
                  "tests"
                  ((scheme-file "parted")
@@ -79,7 +88,9 @@
                    "types"
                    ((scheme-file "disk")
                     (scheme-file "partition")
-                    (scheme-file "gpt")))
+                    (scheme-file "gpt")
+                    (scheme-file "filesystem")
+                    (scheme-file "filesystem-invariant")))
                   (directory "tools" ((scheme-file "util-linux")))))))
         (programs ((directory "scripts" ((in-file "parti")))))
         (documentation ((markdown-file "README") (text-file "COPYING")))

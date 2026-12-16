@@ -37,11 +37,18 @@ SOURCES = partisan/parted/operations.scm \
           partisan/discovery.scm \
           partisan/runtime.scm \
           partisan/log.scm \
+          partisan/introspection.scm \
           partisan/tools/util-linux.scm \
+          partisan/tools/coreutils.scm \
+          partisan/tools/e2fsprogs.scm \
+          partisan/tools/xfsprogs.scm \
+          partisan/tools/btrfs-progs.scm \
+          partisan/tools/dosfstools.scm \
           partisan/types/disk.scm \
           partisan/types/partition.scm \
           partisan/types/gpt/errors.scm \
-          partisan/types/gpt.scm
+          partisan/types/gpt.scm \
+          partisan/types/filesystem.scm
 
 TESTS = tests/parted.scm \
         tests/topology.scm \
@@ -53,6 +60,8 @@ TESTS = tests/parted.scm \
         tests/types/disk.scm \
         tests/types/partition.scm \
         tests/types/gpt.scm \
+        tests/types/filesystem.scm \
+        tests/types/filesystem-invariant.scm \
         tests/tools/util-linux.scm
 
 TEST_EXTENSIONS = .scm
