@@ -7,6 +7,7 @@
   #:use-module (partisan schema)
   #:use-module (partisan schema fields)
   #:use-module (partisan storage)
+  #:use-module (partisan runtime)
   #:use-module (partisan topology errors)
   #:use-module (guix-lib guix records)
   #:use-module (ice-9 exceptions)
@@ -205,8 +206,12 @@ Returns the value of the last node action call."
         (() last)
         ((node . rest)
          (let* ((strategy  (find-storage-for-record node))
-                (procedure (action strategy)))
-           (loop rest (procedure node runtime))))))))
+                (procedure (action strategy))
+                (rt (if (runtime-dry-run? runtime)
+                        runtime
+                        (tool-checking-runtime-wrapper
+                         runtime (storage-tools-ref strategy mode)))))
+           (loop rest (procedure node rt))))))))
 
 ;;;
 ;;; Cross-tree invariants.

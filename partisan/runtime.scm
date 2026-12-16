@@ -2,10 +2,13 @@
 ;;; Copyright © 2026 Giacomo Leidi <therewasa@fishinthecalculator.me>
 
 (define-module (partisan runtime)
+  #:use-module (partisan errors)
   #:use-module (partisan utils)
   #:use-module (guix-lib guix records)
   #:use-module (fibers)
   #:use-module (fibers channels)
+  #:use-module (ice-9 exceptions)
+  #:use-module (ice-9 format)
   #:use-module (ice-9 match)
   #:use-module (ice-9 textual-ports)
   #:use-module (srfi srfi-1)
@@ -23,6 +26,14 @@
             dry-run-runtime
 
             missing-commands
+
+            &missing-tools
+            make-missing-tools
+            missing-tools?
+            missing-tools-tools
+            missing-tools-error
+
+            tool-checking-runtime-wrapper
 
             mock-state
             mock-state?
@@ -201,6 +212,10 @@ destructive operations, and runs in dry-run mode."
    (destroy? #t)
    (dry-run? #t)))
 
+;;;
+;;; Missing-tools.
+;;;
+
 (define (missing-commands commands)
   "Return the subset of COMMANDS not found on @code{$PATH}."
   (filter
@@ -210,3 +225,32 @@ destructive operations, and runs in dry-run mode."
             (system* "sh" "-c"
                      (string-append "command -v " tool " >/dev/null 2>&1"))))))
    commands))
+
+(define-exception-type &missing-tools &partisan-error
+  make-missing-tools missing-tools?
+  (tools missing-tools-tools))
+
+(define (missing-tools-error tools)
+  "Return a compound exception for a run whose layout needs commands not
+found on @code{PATH}, or for an action that invoked an undeclared tool."
+  (make-exception
+   (make-missing-tools tools)
+   (make-exception-with-message
+    (format #f "required command~p not found on PATH: ~a"
+            (length tools) (string-join tools ", ")))
+   (make-exception-with-origin 'partisan)))
+
+(define (tool-checking-runtime-wrapper base tools)
+  "Return a runtime that delegates to BASE but raises @code{&missing-tools}
+the moment an @code{exec} or @code{capture} invokes a command whose name
+is not in TOOLS."
+  (define (checked runner)
+    (lambda command
+      (let ((tool (and (pair? command) (car command))))
+        (unless (and tool (member tool tools))
+          (raise-exception (missing-tools-error (list tool)))))
+      (apply runner command)))
+  (runtime
+   (inherit base)
+   (exec (checked (runtime-exec base)))
+   (capture (checked (runtime-capture base)))))
