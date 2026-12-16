@@ -16,6 +16,7 @@
             runtime-root-mount
             runtime-dry-run?
             runtime-destroy?
+            runtime-force?
 
             local-runtime
             mock-runtime
@@ -64,7 +65,12 @@
   ;; (or the user supplied --yes for unattended runs). Filesystem type specific
   ;; procedures must consult it before issuing destructive commands.
   (destroy? runtime-destroy?
-            (default #f)))
+            (default #f))
+
+  ;; Whether the current run must re-apply destructive operations even when
+  ;; the device already matches the layout.
+  (force? runtime-force?
+          (default #f)))
 
 ;; Local runtime: run commands in the current system
 
@@ -128,14 +134,16 @@ values: EXIT, STDOUT, STDERR."
 
 (define* (local-runtime #:key (root-mount "/mnt")
                               dry-run?
-                              destroy?)
+                              destroy?
+                              force?)
   "Return a runtime record that runs commands directly on this machine."
   (runtime
    (exec local-exec)
    (capture local-capture)
    (root-mount root-mount)
    (dry-run? dry-run?)
-   (destroy? destroy?)))
+   (destroy? destroy?)
+   (force? force?)))
 
 ;;; Mock runtime: records every command executed into a list. For tests.
 
