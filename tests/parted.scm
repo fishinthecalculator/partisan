@@ -9,6 +9,7 @@
   #:use-module (partisan runtime)
   #:use-module (guix-lib guix records)
   #:use-module (ice-9 exceptions)
+  #:use-module (ice-9 match)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-64))
 
@@ -17,79 +18,114 @@
    (device "/dev/sda")
    (partitions partitions)))
 
+;; Return a partition-spec record with a vfat filesystem and a name
+;; matching 'root-part-N'. EXTRAS is the list of
+;; flags or name overrides as keyword pairs.
 (define (build-spec number start end . extras)
-  "Return a partition-spec record with a vfat filesystem and a name
-matching 'root-part-N'. EXTRAS is the list of
-flags or name overrides as keyword pairs."
-  (let loop ((remaining extras)
-             (name (string-append "root-part-" (number->string number 10)))
-             (flags '())
-             (filesystem-type "ext4"))
-    (cond
-     ((null? remaining)
-      (partition-spec
-       (number number)
-       (name name)
-       (start-sector start)
-       (end-sector end)
-       (filesystem-type-name filesystem-type)
-       (flags flags)))
-     ((eq? (car remaining) 'flags)
-      (loop (cddr remaining) name (cadr remaining) filesystem-type))
-     ((eq? (car remaining) 'name)
-      (loop (cddr remaining) (cadr remaining) flags filesystem-type))
-     ((eq? (car remaining) 'filesystem-type-name)
-      (loop (cddr remaining) name flags (cadr remaining))))))
+  (define (build remaining name flags filesystem-type)
+    (match remaining
+      (()
+       (partition-spec
+        (number number)
+        (name name)
+        (start-sector start)
+        (end-sector end)
+        (filesystem-type-name filesystem-type)
+        (flags flags)))
+      (('flags value . rest)
+       (build rest name value filesystem-type))
+      (('name value . rest)
+       (build rest value flags filesystem-type))
+      (('filesystem-type-name value . rest)
+       (build rest name flags value))))
+  (build extras
+         (string-append "root-part-" (number->string number 10))
+         '()
+         "ext4"))
+
+(define (operation-kind operation)
+  (match operation
+    ((? mklabel-op?) 'mklabel-op)
+    ((? set-pmbr-boot-op?) 'set-pmbr-boot-op)
+    ((? mkpart-op?) 'mkpart-op)
+    ((? set-name-op?) 'set-name-op)
+    ((? set-system-op?) 'set-system-op)
+    ((? set-flag-op?) 'set-flag-op)
+    ((? commit-op?) 'commit-op)
+    ((? sync-op?) 'sync-op)
+    (_ 'unknown)))
+
+(define (partition-operation-kinds spec)
+  (define operations (compile-operations (build-table spec)))
+  ;; Drop the leading mklabel-op and trailing commit and sync.
+  (map operation-kind (drop (drop-right operations 2) 1)))
+
+(define (mkpart-numbers . specs)
+  (filter-map (lambda (operation)
+                (and (mkpart-op? operation)
+                     (mkpart-op-number operation)))
+              (compile-operations (apply build-table specs))))
+
+(define (esp-partition-commands)
+  (operations->commands
+   (compile-operations
+    (build-table (build-spec 1 2048 1050623 'flags '(esp))))))
+
+(define (find-command verb commands)
+  (find (lambda (command)
+          (and (>= (length command) 2)
+               (string=? (second command) verb)))
+        commands))
+
+(define (call-with-mock-state proc)
+  (proc (mock-state)))
+
+(define %guix-system-table
+  (gpt-table
+   (device "/dev/nvme0n1")
+   (partitions
+    (list
+     (partition-spec (number 1) (name "esp")
+                     (start-sector 2048) (end-sector 1050623)
+                     (filesystem-type-name "fat32")
+                     (flags '(esp boot)))
+     (partition-spec (number 2) (name "system")
+                     (start-sector 1050624) (end-sector 105908223)
+                     (filesystem-type-name "ext4"))
+     (partition-spec (number 3) (name "var")
+                     (start-sector 105908224) (end-sector 315623423)
+                     (filesystem-type-name "ext4"))
+     (partition-spec (number 4) (name "swap")
+                     (start-sector 315623424) (end-sector 349177855)
+                     (filesystem-type-name "linux-swap(v1)"))
+     (partition-spec (number 5) (name "home")
+                     (start-sector 349177856) (end-sector 1953124966)
+                     (filesystem-type-name "ext4"))))))
 
 (test-begin "parted")
 
 (test-group "compile-operations"
   (test-equal "empty partitions list yields mklabel, commit, sync"
     '(mklabel-op commit-op sync-op)
-    (map (lambda (operation)
-           (cond ((mklabel-op? operation) 'mklabel-op)
-                 ((commit-op? operation) 'commit-op)
-                 ((sync-op? operation) 'sync-op)
-                 (else 'unknown)))
-         (compile-operations (build-table))))
+    (map operation-kind (compile-operations (build-table))))
 
   (test-equal "when pmbr-boot? is true a set-pmbr-boot-op is inserted after mklabel"
     '(mklabel-op set-pmbr-boot-op commit-op sync-op)
-    (map (lambda (operation)
-           (cond ((mklabel-op? operation) 'mklabel-op)
-                 ((set-pmbr-boot-op? operation) 'set-pmbr-boot-op)
-                 ((commit-op? operation) 'commit-op)
-                 ((sync-op? operation) 'sync-op)
-                 (else 'unknown)))
+    (map operation-kind
          (compile-operations (gpt-table
                               (device "/dev/sda")
                               (pmbr-boot? #t)))))
 
   (test-equal "single partition with two flags: partition based operation order"
     '(mkpart-op set-name-op set-system-op set-flag-op set-flag-op)
-    (let* ((spec (build-spec 1 2048 1050623
-                             'flags '(esp boot)
-                             'filesystem-type-name "fat32"))
-           (operations (compile-operations (build-table spec)))
-           ;; Drop the leading mklabel-op and trailing commit and sync.
-           (partitions-operations (drop (drop-right operations 2) 1)))
-      (map (lambda (operation)
-             (cond ((mkpart-op? operation) 'mkpart-op)
-                   ((set-name-op? operation) 'set-name-op)
-                   ((set-system-op? operation) 'set-system-op)
-                   ((set-flag-op? operation) 'set-flag-op)
-                   (else 'unknown)))
-           partitions-operations)))
+    (partition-operation-kinds (build-spec 1 2048 1050623
+                                           'flags '(esp boot)
+                                           'filesystem-type-name "fat32")))
 
   (test-equal "two partitions: operations appear in declaration order"
     '(1 2)
-    (let* ((first  (build-spec 1 2048 1050623))
-           (second (build-spec 2 1050624 2097151))
-           (operations (compile-operations (build-table first second))))
-      (filter-map (lambda (operation)
-                    (and (mkpart-op? operation)
-                         (mkpart-op-number operation)))
-                  operations))))
+    (mkpart-numbers (build-spec 1 2048 1050623)
+                    (build-spec 2 1050624 2097151))))
 
 (test-group "operations->commands"
   (test-equal "mklabel-op rendering"
@@ -104,53 +140,23 @@ flags or name overrides as keyword pairs."
 
   (test-equal "set-flag rendering"
     '("libparted" "set-flag" "/dev/sda" "1" "esp" "on")
-    (let* ((spec (build-spec 1 2048 1050623 'flags '(esp)))
-           (vectors (operations->commands
-                     (compile-operations (build-table spec)))))
-      (find (lambda (vector)
-              (and (>= (length vector) 2)
-                   (string=? (second vector) "set-flag")))
-            vectors)))
+    (find-command "set-flag" (esp-partition-commands)))
 
   (test-equal "mkpart rendering"
     '("libparted" "mkpart" "/dev/sda" "1" "2048" "1050623" "ext4")
-    (let* ((spec (build-spec 1 2048 1050623 'flags '(esp)))
-           (vectors (operations->commands
-                     (compile-operations (build-table spec)))))
-      (find (lambda (vector)
-              (and (>= (length vector) 2)
-                   (string=? (second vector) "mkpart")))
-            vectors)))
+    (find-command "mkpart" (esp-partition-commands)))
 
   (test-equal "set-name rendering"
     '("libparted" "set-name" "/dev/sda" "1" "root-part-1")
-    (let* ((spec (build-spec 1 2048 1050623 'flags '(esp)))
-           (vectors (operations->commands
-                     (compile-operations (build-table spec)))))
-      (find (lambda (vector)
-              (and (>= (length vector) 2)
-                   (string=? (second vector) "set-name")))
-            vectors)))
+    (find-command "set-name" (esp-partition-commands)))
 
   (test-equal "set-system rendering"
     '("libparted" "set-system" "/dev/sda" "1" "ext4")
-    (let* ((spec (build-spec 1 2048 1050623 'flags '(esp)))
-           (vectors (operations->commands
-                     (compile-operations (build-table spec)))))
-      (find (lambda (vector)
-              (and (>= (length vector) 2)
-                   (string=? (second vector) "set-system")))
-            vectors)))
+    (find-command "set-system" (esp-partition-commands)))
 
   (test-equal "commit rendering"
     '("libparted" "commit" "/dev/sda")
-    (let* ((spec (build-spec 1 2048 1050623 'flags '(esp)))
-           (vectors (operations->commands
-                     (compile-operations (build-table spec)))))
-      (find (lambda (vector)
-              (and (>= (length vector) 2)
-                   (string=? (second vector) "commit")))
-            vectors))))
+    (find-command "commit" (esp-partition-commands))))
 
 (test-group "field sanitisers"
   (test-error "overlapping partition list raises &partition-order-violation"
@@ -175,13 +181,14 @@ flags or name overrides as keyword pairs."
 
 (test-group "commit-partitions!"
   (test-assert "non destroy? runtime is not authorized to perform destructive operations"
-    (let ((state (mock-state)))
-      (guard (exn ((destructive-operation-refused? exn)
-                   (and (string=? "/dev/sda"
-                                  (destructive-operation-refused-device exn))
-                        (null? (mock-state-replay state)))))
-        (commit-partitions! (build-table) (mock-runtime state))
-        #f)))
+    (call-with-mock-state
+      (lambda (state)
+        (guard (exn ((destructive-operation-refused? exn)
+                     (and (string=? "/dev/sda"
+                                    (destructive-operation-refused-device exn))
+                          (null? (mock-state-replay state)))))
+          (commit-partitions! (build-table) (mock-runtime state))
+          #f))))
 
   (test-equal "dry-run trace equals the rendered operation list"
     '(("libparted" "mklabel" "/dev/sda" "gpt")
@@ -191,11 +198,12 @@ flags or name overrides as keyword pairs."
       ("libparted" "set-flag" "/dev/sda" "1" "esp" "on")
       ("libparted" "commit" "/dev/sda")
       ("blockdev" "--rereadpt" "/dev/sda"))
-    (let ((state (mock-state)))
-      (commit-partitions!
-       (build-table (build-spec 1 2048 1050623 'flags '(esp)))
-       (dry-run-runtime state))
-      (mock-state-replay state)))
+    (call-with-mock-state
+      (lambda (state)
+        (commit-partitions!
+         (build-table (build-spec 1 2048 1050623 'flags '(esp)))
+         (dry-run-runtime state))
+        (mock-state-replay state))))
 
   (test-equal "dry-run trace of a 1 TB Guix system layout"
     '(("libparted" "mklabel" "/dev/nvme0n1" "gpt")
@@ -224,29 +232,9 @@ flags or name overrides as keyword pairs."
       ("libparted" "set-system" "/dev/nvme0n1" "5" "ext4")
       ("libparted" "commit" "/dev/nvme0n1")
       ("blockdev" "--rereadpt" "/dev/nvme0n1"))
-    (let ((table
-           (gpt-table
-            (device "/dev/nvme0n1")
-            (partitions
-             (list
-              (partition-spec (number 1) (name "esp")
-                              (start-sector 2048) (end-sector 1050623)
-                              (filesystem-type-name "fat32")
-                              (flags '(esp boot)))
-              (partition-spec (number 2) (name "system")
-                              (start-sector 1050624) (end-sector 105908223)
-                              (filesystem-type-name "ext4"))
-              (partition-spec (number 3) (name "var")
-                              (start-sector 105908224) (end-sector 315623423)
-                              (filesystem-type-name "ext4"))
-              (partition-spec (number 4) (name "swap")
-                              (start-sector 315623424) (end-sector 349177855)
-                              (filesystem-type-name "linux-swap(v1)"))
-              (partition-spec (number 5) (name "home")
-                              (start-sector 349177856) (end-sector 1953124966)
-                              (filesystem-type-name "ext4"))))))
-          (state (mock-state)))
-      (commit-partitions! table (dry-run-runtime state))
-      (mock-state-replay state))))
+    (call-with-mock-state
+      (lambda (state)
+        (commit-partitions! %guix-system-table (dry-run-runtime state))
+        (mock-state-replay state)))))
 
 (test-end "parted")
