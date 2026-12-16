@@ -22,6 +22,8 @@
             mock-runtime
             dry-run-runtime
 
+            missing-commands
+
             mock-state
             mock-state?
             mock-state-calls
@@ -198,3 +200,13 @@ destructive operations, and runs in dry-run mode."
    (root-mount root-mount)
    (destroy? #t)
    (dry-run? #t)))
+
+(define (missing-commands commands)
+  "Return the subset of COMMANDS not found on @code{$PATH}."
+  (filter
+   (lambda (tool)
+     (not (zero?
+           (status:exit-val
+            (system* "sh" "-c"
+                     (string-append "command -v " tool " >/dev/null 2>&1"))))))
+   commands))
