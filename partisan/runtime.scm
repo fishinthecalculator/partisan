@@ -246,8 +246,7 @@ found on @code{PATH}, or for an action that invoked an undeclared tool."
 
 (define (tool-checking-runtime-wrapper base tools)
   "Return a runtime that delegates to BASE but raises @code{&missing-tools}
-the moment an @code{exec} or @code{capture} invokes a command whose name
-is not in TOOLS."
+when a command not in TOOLS runs."
   (define (checked runner)
     (lambda command
       (define tool (and (pair? command) (car command)))

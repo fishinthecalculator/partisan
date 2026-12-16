@@ -87,11 +87,8 @@
    (make-exception-with-origin (or origin 'partisan))))
 
 (define (sanitise-field field-name field-type value source)
-  "Run FIELD-TYPE's sanitiser on VALUE, passing SOURCE (the call-site
-source-properties, captured by @code{define-schema}) so a
-failure points at the layout file.  On a @code{&field-type-violation}
-attach FIELD-NAME. This is the sanitiser @code{define-schema}
-wires into every field."
+  "Run FIELD-TYPE's sanitiser on VALUE and SOURCE, the call site's source
+properties.  Add FIELD-NAME to any @code{&field-type-violation}."
   (with-exception-handler
    (lambda (exception)
      (raise-exception
@@ -244,18 +241,8 @@ wires into every field."
 ;;;
 
 (define-syntax-rule (enumeration value ...)
-  "Return a field type accepting any of the literal symbols in VALUE.
-Quotes its arguments at expansion, so the call site reads:
-
-@lisp
-(enumeration raid0 raid1 mirror)
-@end lisp
-
-rather than
-
-@lisp
-(enumeration 'raid0 'raid1 'mirror)
-@end lisp"
+  "Return a field type accepting any of the symbols in VALUE, which are quoted:
+@code{(enumeration raid0 raid1)}."
   (make-enumeration '(value ...)))
 
 ;; Return a field type accepting any of the symbols in ALLOWED.
@@ -273,9 +260,8 @@ rather than
   enumeration-field-type)
 
 (define (maybe inner-field-type)
-  "Return a field type accepting either @code{%unset} or any value the
-INNER-FIELD-TYPE field type accepts.  When @code{%unset} is rejected by
-the outer call, the source is propagated to the inner sanitiser."
+  "Return a field type accepting @code{%unset} or any value INNER-FIELD-TYPE
+accepts."
   (field-type
    (name (list 'maybe (field-type-name inner-field-type)))
    (sanitiser
@@ -285,9 +271,8 @@ the outer call, the source is propagated to the inner sanitiser."
           ((field-type-sanitiser inner-field-type) value source))))))
 
 (define (list-of inner-field-type)
-  "Return a field type accepting a list whose elements all pass
-INNER-FIELD-TYPE's sanitiser.  The same source is forwarded
-to each element's sanitiser."
+  "Return a field type accepting lists whose elements INNER-FIELD-TYPE
+accepts."
   (define list-field-type
     (field-type
      (name (list 'list-of (field-type-name inner-field-type)))
@@ -304,10 +289,8 @@ to each element's sanitiser."
 
 (define-syntax apply-sanitiser
   (lambda (stx)
-    "Captures syntax-source at expansion time and calls the sanitiser of
-FIELD-TYPE on VALUE and the captured source.  The optional SOURCE expression
-defaults to @code{#f}, is evaluated at runtime and overrides the captured
-value when set."
+    "Call FIELD-TYPE's sanitiser on VALUE and the source of the call site, or
+SOURCE when true."
     (syntax-case stx ()
       ((_ field-type value)
        #'(apply-sanitiser field-type value #f))

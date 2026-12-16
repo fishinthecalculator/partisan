@@ -65,9 +65,8 @@
        (cons (first result) (value (first result) (second result)))))
 
 (define (blkid-fields runtime device)
-  "Return the @code{KEY=VALUE} pairs @code{blkid -o export} reports for
-DEVICE as an alist of strings, or @code{#f} when blkid finds no
-signature (non-zero exit or no parseable output)."
+  "Return the fields @command{blkid -o export} reports for DEVICE as an
+alist of strings, or @code{#f} when DEVICE has no signature."
   (define (output->pairs stdout)
     (define pairs (filter-map blkid-variable->pair
                               (string-split (or stdout "") #\newline)))
@@ -97,9 +96,7 @@ signature (non-zero exit or no parseable output)."
   (children "children" #(<block-device)))
 
 (define (json-field value)
-  "Normalise a define-json-type field VALUE:  @code{null}
-and @code{*unspecified*} become @code{#f} otherwise the original value is
-returned."
+  "Return VALUE, or @code{#f} if it is JSON @code{null} or unspecified."
   (if (or (eq? value 'null) (unspecified? value)) #f value))
 
 (define (as-integer value)
@@ -115,10 +112,8 @@ string, to an integer, or @code{#f} when it is neither."
   (and (string? value) value))
 
 (define (lsblk-sectors start size logical-sector-size)
-  "Return the @code{(FIRST . LAST)} pair of inclusive sectors, in
-LOGICAL-SECTOR-SIZE units, of an lsblk node whose START counts 512-byte
-units (the sysfs convention) and whose SIZE is in bytes.  Both values are
-@code{#f} when START or SIZE is @code{#f}."
+  "Return the inclusive @code{(FIRST . LAST)} sectors of size
+LOGICAL-SECTOR-SIZE for START, in 512-byte units, and SIZE, in bytes."
   (define (sectors start size)
     (define start-sector (quotient (* start 512) logical-sector-size))
     (cons start-sector
@@ -179,10 +174,8 @@ string) for DEVICES, or every block device when DEVICES is empty."
   (if (list? devices) devices '()))
 
 (define* (lsblk-devices runtime columns #:optional (devices '()))
-  "Run @command{lsblk --json} for COLUMNS over DEVICES (all block
-devices when empty) through RUNTIME.  Return three values: the lsblk
-EXIT code, its STDERR, and the list of top level @code{block-device}
-records (empty on non-zero exit or unparseable output)."
+  "Run @command{lsblk} for COLUMNS on DEVICES, or on all devices, through
+RUNTIME.  Return its exit code, its stderr and a list of @code{block-device}s."
   (receive (exit stdout stderr)
       (apply (runtime-capture runtime) (lsblk-command columns devices))
     (values exit stderr
@@ -195,9 +188,8 @@ records (empty on non-zero exit or unparseable output)."
 ;;;
 
 (define* (mount! runtime device target #:key type (options "defaults"))
-  "Mount DEVICE at TARGET with @command{mount -t TYPE -o OPTIONS}
-through RUNTIME.  TYPE is a filesystem-type string, OPTIONS a
-comma separated option string."
+  "Mount DEVICE at TARGET through RUNTIME, with filesystem TYPE and OPTIONS,
+a comma-separated string."
   ((runtime-exec runtime) "mount" "-t" type "-o" options device target))
 
 (define (umount! runtime target)
@@ -215,9 +207,8 @@ pinning UUID with @code{--uuid} when non @code{#f}."
          `("mkswap" ,@(if uuid (list "--uuid" uuid) '()) ,device)))
 
 (define* (swapon! runtime device #:key priority discard)
-  "Activate DEVICE as swap with @command{swapon} through RUNTIME.
-PRIORITY (an integer or @code{#f}) becomes @code{--priority}, DISCARD (a
-symbol or @code{#f}) becomes @code{--discard=...}."
+  "Activate swap on DEVICE through RUNTIME, with PRIORITY, an integer, and
+DISCARD, a symbol, when true."
   (apply (runtime-exec runtime)
          "swapon"
          (append

@@ -14,10 +14,8 @@
 ;;; Check out the original, it's remarkable.
 
 (define (scheme-files directory)
-  "Return every file ending with @code{.scm} under DIRECTORY, recursively.
-Symlinks pointing to directories are followed; the inode-tracking
-@code{visited} set inside @code{file-system-fold} prevents cycles.
-Return the empty list when DIRECTORY does not exist or is not a directory."
+  "Return every file ending with @code{.scm} under DIRECTORY, recursively,
+following symlinks.  Return the empty list if DIRECTORY is not a directory."
   (define (leaf name file-stat result)
     (if (string-suffix? ".scm" name)
         (cons name result)
@@ -41,12 +39,8 @@ Return the empty list when DIRECTORY does not exist or is not a directory."
   (map string->symbol parts))
 
 (define* (all-modules path #:key (warn (const #t)))
-  "Return the interfaces of every Scheme module under PATH, a list whose
-entries are either directory names (strings) or pairs:
-@code{(DIRECTORY . SUB-DIRECTORY)}.  In case of pairs modules are searched
-for beneath SUB-DIRECTORY.  @code{(WARN FILE EXCEPTION)} is called for any
-Scheme file that fails to load.  Failing modules are mapped to @code{#f} and
-skipped."
+  "Return the interfaces of the modules under PATH, a list of directories or
+@code{(DIRECTORY . SUB-DIRECTORY)} pairs.  Call WARN on load failures."
   (define (modules-under root walk-directory)
     (filter-map
      (lambda (file)
@@ -65,10 +59,8 @@ skipped."
    path))
 
 (define (fold-module-public-variables proc init modules)
-  "Call (PROC VALUE RESULT) for every public binding of every module in
-MODULES, using INIT as the initial value of RESULT.  It is guaranteed to
-never traverse the same object twice.  Unbound exported variables are
-folded over as @code{#f}."
+  "Call (PROC VALUE RESULT) for each variable exported by one of MODULES,
+using INIT as the initial value of RESULT.  Unbound variables are @code{#f}."
   (define (module-values module)
     (module-map (lambda (symbol variable)
                   (false-if-exception

@@ -120,9 +120,7 @@ KEY is a symbol. PROCEDURE has signature @code{(self runtime) -> void}."
   (cons key procedure))
 
 (define* (storage-actions-ref storage key #:optional default)
-  "Return the procedure registered under KEY in STORAGE's
-@code{actions} alist, or DEFAULT (@code{#f}) when no entry
-matches.  KEY is compared with @code{eq?}."
+  "Return the action registered under KEY in STORAGE, or DEFAULT."
   (match (assq key (storage-actions storage))
     ((_ . value) value)
     (#f default)))
@@ -201,9 +199,8 @@ matches.  KEY is compared with @code{eq?}."
   (module-filename (resolve-module (module-name module))))
 
 (define (fold-storages procedure seed)
-  "Call (PROC STORAGE RESULT) for each available storage defined, using SEED as
-the initial value of RESULT.  It is guaranteed to never traverse the same
-storage twice."
+  "Call (PROCEDURE STORAGE RESULT) for each available storage, using SEED as
+the initial value of RESULT."
   (fold-module-public-variables
    (lambda (value result)
      (if (storage? value)
@@ -219,9 +216,8 @@ storage twice."
        (module-map (lambda (symbol variable) variable) module)))
 
 (define (storage-defining-module strategy)
-  "Return the name of the module reachable through
-@code{%partisan-storage-path} whose public interface exports STRATEGY,
-or @code{#f} when no reachable module does."
+  "Return the name of the module in @code{%partisan-storage-path} that
+exports STRATEGY, or @code{#f}."
   (and=> (find (lambda (module)
                  (module-exports-value? module strategy))
                (all-storage-modules))
@@ -235,9 +231,8 @@ or @code{#f} when no reachable module does."
    vlist-null))
 
 (define (find-storage-for-record record)
-  "Return the @code{storage} record strategy whose schema was defined
-for RECORD's record type.  Raise @code{&unknown-storage-type} when
-RECORD's record type has no registered storage."
+  "Return the storage for RECORD's type, or raise
+@code{&unknown-storage-type}."
   (define descriptor (record-type-descriptor record))
   (match (vhash-assq descriptor (build-record-type-dispatch-table))
     ((_ . strategy) strategy)

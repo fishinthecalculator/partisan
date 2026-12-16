@@ -157,9 +157,8 @@ Multilingual Plane.")
   (end-sector partition-spec-end-sector %integer
               "Last LBA sector belonging to this partition (inclusive).")
   (filesystem-type-name partition-spec-filesystem-type-name %string
-                        "Filesystem type string passed to \
-libparted's @code{filesystem-type-get}, for example @code{\"fat32\"}, \
-@code{\"ext4\"} or @code{\"linux-swap(v1)\"}.")
+                        "libparted filesystem type, such as @code{\"fat32\"} \
+or @code{\"linux-swap(v1)\"}.")
   (flags partition-spec-flags (list-of %partition-flag-name)
          "Symbolic GPT partition flags applied to the slot."
          (default '())))
@@ -449,10 +448,8 @@ free-space, metadata and protected slots."
               (commit-op-device operation))))))
 
 (define (apply-operations! operations runtime)
-  "Execute OPERATIONS' side-effects against libparted.
-
-The first operation must be a @code{mklabel-op}.  The last two
-operations must be a @code{commit-op} followed by a @code{sync-op}."
+  "Apply OPERATIONS with libparted.  They must start with a
+@code{mklabel-op} and end with a @code{commit-op} and a @code{sync-op}."
   ;; Walk the partition operations.
   (define (walk-operations device disk remaining current-partition)
     (define (next rest partition)
@@ -505,15 +502,8 @@ operations must be a @code{commit-op} followed by a @code{sync-op}."
 ;;;
 
 (define (commit-partitions! table runtime)
-  "Drive the commit of TABLE through RUNTIME.
-
-When @code{(runtime-destroy? RUNTIME)} is false, raise
-@code{&destructive-operation-refused}.
-
-When @code{(runtime-dry-run? RUNTIME)} is true, store every operation
-in a list of commands and passi it to @code{(runtime-exec RUNTIME)}.
-
-Otherwise, execute the operations against libparted."
+  "Commit TABLE through RUNTIME, or only trace it in dry-run mode.  Raise
+@code{&destructive-operation-refused} unless RUNTIME allows destruction."
   (unless (runtime-destroy? runtime)
     (raise-exception
      (destructive-operation-error (gpt-table-device table))))

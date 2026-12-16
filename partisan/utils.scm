@@ -21,9 +21,7 @@ be opened, it does not exist or is unreadable."
    (call-with-input-file path get-string-all #:encoding "UTF-8")))
 
 (define (remove-file* path)
-  "Remove PATH, treating its absence as success — the semantics of
-@command{rm -f}.  Any other failure (a permission error, say) is raised.
-Returns an unspecified value."
+  "Remove PATH, like @command{rm -f}."
   (define (absent-file-error? exception)
     (and (eq? 'system-error (exception-kind exception))
          (= ENOENT (system-error-errno

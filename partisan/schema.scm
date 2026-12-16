@@ -71,20 +71,15 @@
 
 (define-syntax define-schema
   (lambda (stx)
-    "The macro at the base of partisan DSL.
+    "Define a record type and SCHEMA-NAME, the schema of its fields:
 
   (define-schema RECORD-TYPE-DESCRIPTOR CONSTRUCTOR MAKER PREDICATE
                  SCHEMA-NAME
     (FIELD-NAME ACCESSOR TYPE-EXPRESSION DOCUMENTATION CLAUSE ...) ...)
 
-CLAUSE is one of:
-  (default EXPR)   forwarded to the record and captured into the schema
-  (thunked)        forwarded to the record (schema does not carry it)
-  (example EXPR)   captured into the schema only
+CLAUSE is @code{(default EXPR)}, @code{(thunked)} or @code{(example EXPR)}.
 
-TYPE-EXPRESSION evaluates to a field-type record. A syntax error in
-TYPE-EXPRESSION is an error at expansion pointing at the line of the file
-where it's used."
+TYPE-EXPRESSION evaluates to a field-type record."
     (define record-clause-keywords '(default thunked))
 
     (define (clauses->list clauses-syntax)

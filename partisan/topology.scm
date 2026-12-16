@@ -213,13 +213,8 @@ cycle."
                  (< (mount-path-depth left) (mount-path-depth right)))))
 
 (define (walk layout runtime mode)
-  "Execute LAYOUT's side effects through RUNTIME.  MODE is one
-of @code{'create}, @code{'mount}, @code{'unmount}.  Nodes are visited in
-dependency order; for @code{'mount} they are additionally stable-sorted
-so shallower mount targets attach first, and @code{'unmount} runs the
-same order reversed.
-
-Returns the value of the last node action call."
+  "Run the MODE actions of LAYOUT's nodes through RUNTIME in dependency
+order, reversed for @code{'unmount}.  Return the last action's value."
   (define action (mode->action mode))
   (define nodes (topo-sort (collect-nodes layout)))
   (define attach-ordered (if (memq mode '(mount unmount))
@@ -254,9 +249,8 @@ Returns the value of the last node action call."
 
 (define-syntax define-invariant
   (lambda (stx)
-    "Syntax sugar to define @code{<invariant>} records.  Bind VARIABLE to an
-invariant record named @code{'VARIABLE}, whose procedure field is bound to
-BODY."
+    "Bind VARIABLE to an @code{<invariant>} named after it, with BODY as its
+procedure."
     (syntax-case stx ()
       ((_ variable body)
        #'(define variable
@@ -275,9 +269,8 @@ BODY."
              file exception))))
 
 (define (fold-invariants procedure init)
-  "Apply @code{(PROCEDURE invariant RESULT)} for every
-@code{<invariant>} value exported by any module reachable
-through @code{%partisan-storage-path}, starting from INIT."
+  "Call (PROCEDURE INVARIANT RESULT) for each @code{<invariant>} exported by
+the modules in @code{%partisan-storage-path}, starting from INIT."
   (fold-module-public-variables
    (lambda (value result)
      (if (invariant? value)
@@ -325,9 +318,8 @@ through @code{%partisan-storage-path}, starting from INIT."
    (make-exception-with-origin 'partisan)))
 
 (define (validate-layout layout)
-  "Validate LAYOUT by walking its childrens and running their
-@code{storage-validate} and every discovered @code{<invariant>}.  Raise
-@code{&topology-validation-failed} upon error.  Return @code{#t} upon success."
+  "Return @code{#t} if LAYOUT's nodes and invariants are valid, else raise
+@code{&topology-validation-failed}."
   (define per-node (collect-per-node-errors layout))
   (define cross-tree (collect-invariant-errors layout))
   (define errors (append (reverse per-node) (reverse cross-tree)))

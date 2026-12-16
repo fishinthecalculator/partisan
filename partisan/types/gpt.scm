@@ -50,9 +50,8 @@ BIOS firmware that boots via the protective MBR."
               "List of @code{partition} records describing the GPT slots."
               (default '()))
   (size gpt-size (maybe %size)
-        "Total size of the medium this table lives on as a \
-@code{(NUMBER . UNIT)} pair, for example @code{(1 . TB)}.  Required \
-only when some partition uses size-based geometry."
+        "Size of the medium, such as @code{(1 . TB)}.  Required when a \
+partition has a @code{size}."
         (default %unset)))
 
 (define (gpt-non-partition-child-error value)
