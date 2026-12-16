@@ -20,7 +20,7 @@
             field-type-violation-value
             field-type-violation-field-type
 
-            raise-field-type-violation
+            field-type-error
 
             %symbol
             %string
@@ -70,19 +70,14 @@
   (field-type field-type-violation-field-type)
   (value field-type-violation-value))
 
-(define* (raise-field-type-violation field-type value source #:optional origin)
-  "Raise a compound exception for a rejected VALUE on FIELD-TYPE.
-ORIGIN is a symbol naming the procedure where the exception is raised in.
-SOURCE is the source-properties alist captured at the field's call site,
-or @code{#f}."
-  (raise-exception
-   (make-exception
-    (make-field-type-violation field-type value)
-    (make-exception-with-source source)
-    (make-exception-with-message
-     (format #f "field-type ~a rejected ~s"
-             (field-type-name field-type) value))
-    (make-exception-with-origin (or origin 'partisan)))))
+(define* (field-type-error field-type value source #:optional origin)
+  (make-exception
+   (make-field-type-violation field-type value)
+   (make-exception-with-source source)
+   (make-exception-with-message
+    (format #f "field-type ~a rejected ~s"
+            (field-type-name field-type) value))
+   (make-exception-with-origin (or origin 'partisan))))
 
 ;;;
 ;;; Base field types.
@@ -95,7 +90,7 @@ or @code{#f}."
     (lambda* (value source)
       (if (symbol? value)
           value
-          (raise-field-type-violation %symbol value source))))
+          (raise-exception (field-type-error %symbol value source)))))
    (example 'name)))
 
 (define %string
@@ -105,7 +100,7 @@ or @code{#f}."
     (lambda* (value source)
       (if (string? value)
           value
-          (raise-field-type-violation %string value source))))
+          (raise-exception (field-type-error %string value source)))))
    (example "value")))
 
 (define %boolean
@@ -115,7 +110,7 @@ or @code{#f}."
     (lambda* (value source)
       (if (boolean? value)
           value
-          (raise-field-type-violation %boolean value source))))))
+          (raise-exception (field-type-error %boolean value source)))))))
 
 (define %integer
   (field-type
@@ -124,7 +119,7 @@ or @code{#f}."
     (lambda* (value source)
       (if (exact-integer? value)
           value
-          (raise-field-type-violation %integer value source))))))
+          (raise-exception (field-type-error %integer value source)))))))
 
 (define %layout
   ;; A field type accepting any struct value.
@@ -135,8 +130,8 @@ or @code{#f}."
               (lambda* (value source)
                 (if (struct? value)
                     value
-                    (raise-field-type-violation
-                     self value source)))))))
+                    (raise-exception
+                     (field-type-error self value source))))))))
     self))
 
 ;;;
@@ -165,8 +160,8 @@ rather than
                   (if (and (symbol? input)
                            (memq input allowed))
                       input
-                      (raise-field-type-violation
-                       self input source)))))))
+                      (raise-exception
+                       (field-type-error self input source))))))))
       self)))
 
 (define (maybe inner-field-type)
@@ -195,8 +190,8 @@ to each element's sanitiser."
                            ((field-type-sanitiser inner-field-type)
                             element source))
                          value)
-                    (raise-field-type-violation
-                     self value source)))))))
+                    (raise-exception
+                     (field-type-error self value source))))))))
     self))
 
 (define-syntax apply-sanitiser

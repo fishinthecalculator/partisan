@@ -127,6 +127,13 @@ toplevel @code{<layout>}."
     (cons (and strategy (storage-name strategy))
           (node-name node))))
 
+(define (topology-cycle-error node)
+  (make-exception
+   (make-topology-cycle (list node))
+   (make-exception-with-message
+    (format #f "topology cycle reached through ~s" (node-key node)))
+   (make-exception-with-origin 'partisan)))
+
 (define (topo-sort nodes)
   "Return NODES in dependency order.  Raise @code{&topology-cycle} on the first
 cycle."
@@ -153,13 +160,7 @@ cycle."
        (match (or (and=> (vhash-assq node state) cdr) 'white)
          ('black accumulator)
          ('grey
-          (raise-exception
-           (make-exception
-            (make-topology-cycle (list node))
-            (make-exception-with-message
-             (format #f "topology cycle reached through ~s"
-                     (node-key node)))
-            (make-exception-with-origin 'partisan))))
+          (raise-exception (topology-cycle-error node)))
          ('white
           (let* ((state (vhash-consq node 'grey state))
                  (edges (resolve-edges node)))
@@ -175,19 +176,20 @@ cycle."
 ;;; The walker.
 ;;;
 
+(define (unknown-walk-mode-error mode)
+  (make-exception
+   (make-unknown-walk-mode mode)
+   (make-exception-with-message
+    (format #f "mode ~s is not one of 'create, 'mount, 'unmount" mode))
+   (make-exception-with-origin 'partisan)))
+
 (define (mode->action mode)
   (match mode
     ((or 'create 'mount 'unmount)
      (lambda (strategy)
        (storage-actions-ref strategy mode (const *unspecified*))))
     (_
-     (raise-exception
-      (make-exception
-       (make-unknown-walk-mode mode)
-       (make-exception-with-message
-        (format #f "mode ~s is not one of 'create, 'mount, 'unmount"
-                mode))
-       (make-exception-with-origin 'partisan))))))
+     (raise-exception (unknown-walk-mode-error mode)))))
 
 (define (walk layout runtime mode)
   "Execute LAYOUT's side effects through RUNTIME.  MODE is one
@@ -261,13 +263,8 @@ through @code{%partisan-storage-path}, starting from INIT."
               ;; A node whose record type has no registered strategy
               ;; is itself a validation failure.
               (cons
-               (make-exception
-                (make-unknown-storage-type
-                 (record-type-name (record-type-descriptor node)))
-                (make-exception-with-message
-                 (format #f "no <storage> strategy registered for ~s"
-                         (record-type-name (record-type-descriptor node))))
-                (make-exception-with-origin 'partisan))
+               (unknown-storage-type-error
+                (record-type-name (record-type-descriptor node)))
                accumulator))
              (else
               (guard (exception ((partisan-error? exception)
@@ -286,6 +283,13 @@ through @code{%partisan-storage-path}, starting from INIT."
        accumulator))
    '()))
 
+(define (topology-validation-error errors)
+  (make-exception
+   (make-topology-validation-failed errors)
+   (make-exception-with-message
+    (format #f "~a layout validation error~:p" (length errors)))
+   (make-exception-with-origin 'partisan)))
+
 (define (validate-layout layout)
   "Validate LAYOUT by walking its childrens and running their
 @code{storage-validate} and every discovered @code{<invariant>}.  Raise
@@ -296,10 +300,4 @@ through @code{%partisan-storage-path}, starting from INIT."
     (cond
      ((null? errors) #t)
      (else
-      (raise-exception
-       (make-exception
-        (make-topology-validation-failed errors)
-        (make-exception-with-message
-         (format #f "~a layout validation error~:p"
-                 (length errors)))
-        (make-exception-with-origin 'partisan)))))))
+      (raise-exception (topology-validation-error errors))))))

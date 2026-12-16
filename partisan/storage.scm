@@ -33,6 +33,7 @@
             make-unknown-storage-type
             unknown-storage-type?
             unknown-storage-type-name
+            unknown-storage-type-error
 
             &duplicate-storage-type
             make-duplicate-storage-type
@@ -132,17 +133,20 @@ matches.  KEY is compared with @code{eq?}."
   (name  duplicate-storage-type-name)
   (files duplicate-storage-type-files))
 
-(define (raise-duplicate-storage-type name files)
-  "Raise @code{&duplicate-storage-type} for NAME, a selector
-symbol carried by two distinct @code{<storage>} values.  FILES is a
-two-element list naming the source files of the offending modules."
-  (raise-exception
-   (make-exception
-    (make-duplicate-storage-type name files)
-    (make-exception-with-message
-     (format #f "two storage records registered for ~s:~%  ~a~%  ~a"
-             name (car files) (cadr files)))
-    (make-exception-with-origin 'partisan))))
+(define (unknown-storage-type-error name)
+  (make-exception
+   (make-unknown-storage-type name)
+   (make-exception-with-message
+    (format #f "no <storage> strategy registered for ~s" name))
+   (make-exception-with-origin 'partisan)))
+
+(define (duplicate-storage-type-error name files)
+  (make-exception
+   (make-duplicate-storage-type name files)
+   (make-exception-with-message
+    (format #f "two storage records registered for ~s:~%  ~a~%  ~a"
+            name (car files) (cadr files)))
+   (make-exception-with-origin 'partisan)))
 
 ;;;
 ;;; Discovery and caching.
@@ -202,9 +206,4 @@ RECORD's record type has no registered storage."
          => cdr)
         (else
          (raise-exception
-          (make-exception
-           (make-unknown-storage-type (record-type-name descriptor))
-           (make-exception-with-message
-            (format #f "no storage record found for record type ~s"
-                    (record-type-name descriptor)))
-           (make-exception-with-origin 'partisan))))))
+          (unknown-storage-type-error (record-type-name descriptor))))))
