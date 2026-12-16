@@ -13,6 +13,7 @@
   #:use-module (partisan types partition)
   #:use-module (partisan tools util-linux)
   #:use-module (ice-9 exceptions)
+  #:use-module (ice-9 format)
   #:use-module (ice-9 match)
   #:use-module (ice-9 receive)
   #:use-module (srfi srfi-1)
@@ -114,20 +115,20 @@ usable sector ~a"
 ;; boundary, clear of the protective MBR and primary GPT at LBA 0–33.
 (define %first-usable-sector %alignment-sectors)
 
+;; Return the number of whole sectors BYTES occupies, rounding up.
 (define (bytes->sectors bytes)
-  "Return the number of whole sectors BYTES occupies, rounding up."
   (quotient (+ bytes (- %sector-size 1)) %sector-size))
 
+;; Round SECTOR up to the next @code{%alignment-sectors} boundary.
 (define (align-up sector)
-  "Round SECTOR up to the next @code{%alignment-sectors} boundary."
   (* %alignment-sectors
      (quotient (+ sector (- %alignment-sectors 1)) %alignment-sectors)))
 
+;; Return the last usable @acronym{LBA, logical block address} of the
+;; disk SELF describes.  Raises @code{&medium-size-required} when SELF has
+;; no @code{size}; PARTITION is the size-based partition that forced the
+;; lookup, for the error.
 (define (medium-last-usable-sector self partition)
-  "Return the last usable @acronym{LBA, logical block address} of the
-disk SELF describes.  Raises @code{&medium-size-required} when SELF has
-no @code{size}; PARTITION is the size-based partition that forced the
-lookup, for the error."
   (define size (gpt-size self))
   (when (unset? size)
     (raise-exception (medium-size-required-error partition)))
@@ -142,36 +143,37 @@ lookup, for the error."
 ;;; the medium to its last usable sector.
 ;;;
 
+;; Return a @code{(START . END)} pair, the inclusive start and end LBA
+;; of PARTITION given CURSOR, the first free sector after the previous
+;; partition.  Raises when PARTITION's geometry is over or
+;; under-specified, or when a size based partition runs past the medium.
 (define (resolve-partition-geometry self partition cursor)
-  "Return a @code{(START . END)} pair, the inclusive start and end LBA
-of PARTITION given CURSOR, the first free sector after the previous
-partition.  Raises when PARTITION's geometry is over or
-under-specified, or when a size based partition runs past the medium."
   (define size (partition-size partition))
   (define start (partition-start-sector partition))
   (define end (partition-end-sector partition))
-  (cond
-   ((not (unset? size))
-    (when (or (not (unset? start)) (not (unset? end)))
-      (raise-exception (partition-geometry-conflict-error partition)))
-
-    (let* ((last-usable (medium-last-usable-sector self partition))
-           (placed-start (align-up cursor))
-           (placed-end (if (eq? size 'remaining)
+  (define (size-based-geometry)
+    (define last-usable (medium-last-usable-sector self partition))
+    (define placed-start (align-up cursor))
+    (define placed-end (if (eq? size 'remaining)
                            last-usable
-                           (+ placed-start (bytes->sectors size) -1))))
-      (when (> placed-end last-usable)
-        (raise-exception
-         (layout-exceeds-medium-error partition placed-end last-usable)))
-      (cons placed-start placed-end)))
-   ((and (not (unset? start)) (not (unset? end)))
-    (cons start end))
-   (else
-    (raise-exception (partition-geometry-unspecified-error partition)))))
+                           (+ placed-start (bytes->sectors size) -1)))
+    (when (> placed-end last-usable)
+      (raise-exception
+       (layout-exceeds-medium-error partition placed-end last-usable)))
+    (cons placed-start placed-end))
+  (match (map unset? (list size start end))
+    ((#f #t #t)
+     (size-based-geometry))
+    ((#f _ _)
+     (raise-exception (partition-geometry-conflict-error partition)))
+    ((#t #f #f)
+     (cons start end))
+    (_
+     (raise-exception (partition-geometry-unspecified-error partition)))))
 
+;; Return the @code{partition-spec} record that mirrors PARTITION at the
+;; resolved START-SECTOR and END-SECTOR.
 (define (partition->partition-spec partition start-sector end-sector)
-  "Return the @code{partition-spec} record that mirrors PARTITION at the
-resolved START-SECTOR and END-SECTOR."
   (partition-spec
    (number (partition-number partition))
    (name (partition-name partition))
@@ -181,14 +183,12 @@ resolved START-SECTOR and END-SECTOR."
     (partition-filesystem-type-name partition))
    (flags (partition-flags partition))))
 
+;; Return the ordered list of @code{partition-spec} records for SELF, resolving
+;; every @code{partition} record to concrete sectors.  Raises
+;; @code{&gpt-non-partition-child} for any child that is not a
+;; @code{partition} record.
 (define (place-partitions self)
-  "Return the ordered list of @code{partition-spec} records for SELF, resolving
-every @code{partition} record to concrete sectors.  Raises
-@code{&gpt-non-partition-child} for any child that is not a
-@code{partition} record."
-  (let loop ((partitions (gpt-partitions self))
-             (cursor %first-usable-sector)
-             (specs '()))
+  (define (place partitions cursor specs)
     (match partitions
       (() (reverse specs))
       ((child . rest)
@@ -196,13 +196,14 @@ every @code{partition} record to concrete sectors.  Raises
          (raise-exception (gpt-non-partition-child-error child)))
        (match (resolve-partition-geometry self child cursor)
          ((start . end)
-          (loop rest (+ end 1)
-                (cons (partition->partition-spec child start end)
-                      specs))))))))
+          (place rest (+ end 1)
+                 (cons (partition->partition-spec child start end)
+                       specs)))))))
+  (place (gpt-partitions self) %first-usable-sector '()))
 
+;; Return the @code{gpt-table} record (from @code{(partisan parted)})
+;; corresponding to SELF, a @code{gpt} record.
 (define (gpt->gpt-table self)
-  "Return the @code{gpt-table} record (from @code{(partisan parted)})
-corresponding to SELF, a @code{gpt} record."
   (gpt-table
    (device (gpt-device self))
    (pmbr-boot? (gpt-pmbr-boot? self))
@@ -215,9 +216,9 @@ corresponding to SELF, a @code{gpt} record."
 (define %gpt-probe-columns
   "PATH,TYPE,PTTYPE,PARTLABEL,PARTN,START,SIZE,LOG-SEC")
 
+;; Return the @code{block-device} lsblk reports for DEVICE, or
+;; @code{#f} when the probe fails or reports nothing.
 (define (probe-block-device runtime device)
-  "Return the @code{block-device} lsblk reports for DEVICE, or
-@code{#f} when the probe fails or reports nothing."
   (receive (exit stderr devices)
       (lsblk-devices runtime %gpt-probe-columns (list device))
     (and (eqv? exit 0)
@@ -235,44 +236,43 @@ corresponding to SELF, a @code{gpt} record."
   (and (equal? (block-device-type device) "part")
        (match (block-device-sectors device)
          ((start . end)
-          (let ((number (as-integer (block-device-partn device))))
-            (and number start end
-                 (list number (as-string (block-device-partlabel device))
-                       start end)))))))
+          (define number (as-integer (block-device-partn device)))
+          (and number start end
+               (list number (as-string (block-device-partlabel device))
+                     start end))))))
 
+;; Order two partition tuples by their partition number.
 (define (tuple<? left right)
-  "Order two partition tuples by their partition number."
   (< (car left) (car right)))
 
+;; Return @code{#t} when the disk from @code{(gpt-table-device TABLE)}
+;; already carries a GPT table whose partitions match TABLE's (same
+;; count, and same number, PARTLABEL and inclusive sector range).
+;; Reads the live table through @code{runtime-capture}.  Returns @code{#f} on
+;; failure.
 (define (gpt-table-matches? table runtime)
-  "Return @code{#t} when the disk from @code{(gpt-table-device TABLE)}
-already carries a GPT table whose partitions match TABLE's (same
-count, and same number, PARTLABEL and inclusive sector range).
-Reads the live table through @code{runtime-capture}.  Returns @code{#f} on
-failure."
   (define device (probe-block-device runtime (gpt-table-device table)))
+  (define (same-partitions? declared probed)
+    (and (= (length declared) (length probed))
+         (equal? (sort declared tuple<?)
+                 (sort probed tuple<?))))
   (and device
        (equal? (block-device-pttype device) "gpt")
-       (let ((declared (map spec->tuple (gpt-table-partitions table)))
-             (probed (filter-map block-device-partition-tuple
-                                 (block-device-child-list device))))
-         (and (= (length declared) (length probed))
-              (equal? (sort declared tuple<?)
-                      (sort probed tuple<?))))))
+       (same-partitions? (map spec->tuple (gpt-table-partitions table))
+                         (filter-map block-device-partition-tuple
+                                     (block-device-child-list device)))))
 
+;; Translate SELF into a @code{gpt-table} record and commit it to the device
+;; through RUNTIME.
 (define (gpt-create self runtime)
-  "Translate SELF into a @code{gpt-table} record and commit it to the device
-through RUNTIME."
   (define table (gpt->gpt-table self))
-  (cond
-   ((and (runtime-destroy? runtime)
-         (not (runtime-dry-run? runtime))
-         (not (runtime-force? runtime))
-         (gpt-table-matches? table runtime))
-    (warn "skipping partitioning of ~a: GPT table already matches the layout"
-          (gpt-device self)))
-   (else
-    (commit-partitions! table runtime))))
+  (if (and (runtime-destroy? runtime)
+           (not (runtime-dry-run? runtime))
+           (not (runtime-force? runtime))
+           (gpt-table-matches? table runtime))
+      (warn "skipping partitioning of ~a: GPT table already matches the layout"
+            (gpt-device self))
+      (commit-partitions! table runtime)))
 
 (define (gpt-noop self runtime)
   *unspecified*)
