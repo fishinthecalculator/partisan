@@ -51,27 +51,26 @@
        #~(modify-phases %standard-phases
            (add-after 'install 'wrap-binaries
              (lambda* (#:key inputs #:allow-other-keys)
-               (let* ((version (target-guile-effective-version))
-                      (site-ccache (string-append "/lib/guile/"
+               (define version (target-guile-effective-version))
+               (define site-ccache (string-append "/lib/guile/"
                                                   version "/site-ccache"))
-                      (site (string-append "/share/guile/site/" version))
-                      (dep-path
-                       (lambda (env path)
-                         (list env ":" 'prefix
-                               (cons (string-append #$output path)
-                                     (map (lambda (input)
-                                            (string-append
-                                             (assoc-ref inputs input)
-                                             path))
-                                          (list "guile-arguments"
-                                                "guile-fibers"
-                                                "guile-json"
-                                                "guile-parted"
-                                                "guix-lib-guix-records.git"))))))
-                      (bin (string-append (ungexp output) "/bin/")))
-                 (wrap-program (string-append bin "parti")
-                   (dep-path "GUILE_LOAD_PATH" site)
-                   (dep-path "GUILE_LOAD_COMPILED_PATH" site-ccache)))))))))
+               (define site (string-append "/share/guile/site/" version))
+               (define (dep-path env path)
+                 (list env ":" 'prefix
+                       (cons (string-append #$output path)
+                             (map (lambda (input)
+                                    (string-append
+                                     (assoc-ref inputs input)
+                                     path))
+                                  (list "guile-arguments"
+                                        "guile-fibers"
+                                        "guile-json"
+                                        "guile-parted"
+                                        "guix-lib-guix-records.git")))))
+               (define bin (string-append (ungexp output) "/bin/"))
+               (wrap-program (string-append bin "parti")
+                 (dep-path "GUILE_LOAD_PATH" site)
+                 (dep-path "GUILE_LOAD_COMPILED_PATH" site-ccache))))))))
 
    (native-inputs
     (list autoconf
