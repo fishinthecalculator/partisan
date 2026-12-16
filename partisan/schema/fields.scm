@@ -26,6 +26,7 @@
             %string
             %boolean
             %integer
+            %absolute-file-name
             %layout
 
             enumeration
@@ -120,6 +121,21 @@
       (if (exact-integer? value)
           value
           (raise-exception (field-type-error %integer value source)))))))
+
+(define %absolute-file-name
+  ;; A string that begins with a forward slash.
+  (letrec ((self
+            (field-type
+             (name 'absolute-file-name)
+             (sanitiser
+              (lambda* (value source)
+                (if (and (string? value)
+                         (not (string-null? value))
+                         (eqv? (string-ref value 0) #\/))
+                    value
+                    (raise-exception
+                     (field-type-error self value source))))))))
+    self))
 
 (define %layout
   ;; A field type accepting any struct value.
