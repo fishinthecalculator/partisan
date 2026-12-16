@@ -150,6 +150,14 @@
     '("libparted" "set-name" "/dev/sda" "1" "root-part-1")
     (find-command "set-name" (esp-partition-commands)))
 
+  (test-equal "set-name carries a non-Latin GPT partition name verbatim"
+    '("libparted" "set-name" "/dev/sda" "1" "マンゴー") ; Japanese, mango (mangoo)
+    (find-command "set-name"
+                  (operations->commands
+                   (compile-operations
+                    (build-table
+                     (build-spec 1 2048 1050623 'name "マンゴー"))))))
+
   (test-equal "set-system rendering"
     '("libparted" "set-system" "/dev/sda" "1" "ext4")
     (find-command "set-system" (esp-partition-commands)))

@@ -25,7 +25,33 @@
   (test-error "rejects a symbol" &field-type-violation
     (apply-sanitiser %string 'x))
   (test-error "rejects a boolean" &field-type-violation
-    (apply-sanitiser %string #t)))
+    (apply-sanitiser %string #t))
+  (test-equal "accepts strings in any script unchanged"
+    '("تفاح"                            ; Arabic, apple (tuffah)
+      "苹果"                            ; Chinese, apple (pingguo)
+      "マンゴー"                        ; Japanese, mango (mangoo)
+      "ვაშლი"                           ; Georgian, apple (vashli)
+      "яблоко"                          ; Russian, apple (yabloko)
+      "केला")                           ; Hindi, banana (kela)
+    (map (lambda (value) (apply-sanitiser %string value))
+         '("تفاح" "苹果" "マンゴー" "ვაშლი" "яблоко" "केला"))))
+
+(test-group "%absolute-file-name"
+  (test-equal "accepts an absolute file name"
+    "/dev/sda"
+    (apply-sanitiser %absolute-file-name "/dev/sda"))
+  (test-equal "accepts non-Latin components unchanged"
+    "/mnt/яблоко/苹果"                  ; Russian, apple (yabloko); Chinese,
+                                        ; apple (pingguo)
+    (apply-sanitiser %absolute-file-name "/mnt/яблоко/苹果"))
+  (test-error "rejects a relative non-Latin file name" &field-type-violation
+    (apply-sanitiser %absolute-file-name "تفاح/ვაშლი")) ; Arabic, apple
+                                                         ; (tuffah); Georgian,
+                                                         ; apple (vashli)
+  (test-error "rejects the empty string" &field-type-violation
+    (apply-sanitiser %absolute-file-name ""))
+  (test-error "rejects a symbol" &field-type-violation
+    (apply-sanitiser %absolute-file-name '/dev/sda)))
 
 (test-group "%boolean"
   (test-equal "accepts #t"

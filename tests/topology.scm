@@ -73,6 +73,33 @@
    (disks (list (test-disk (name "d")
                            (partitions (list a b)))))))
 
+(define %fruit-chain
+  '("苹果"                              ; Chinese, apple (pingguo)
+    "яблоко"                            ; Russian, apple (yabloko)
+    "تفاح"))                            ; Arabic, apple (tuffah)
+
+;; Lay out %FRUIT-CHAIN so that each fruit requires the next one: the
+;; document order is the reverse of the dependency order.
+(define (fruit-chain-layout)
+  (define partitions
+    (map (lambda (label dependency)
+           (test-partition (name label) (requirement dependency)))
+         %fruit-chain
+         (append (map list (cdr %fruit-chain)) '(()))))
+  (layout (disks (list (test-disk (name "d") (partitions partitions))))))
+
+(define (fruit-cycle-message)
+  (define a (test-partition (name "ვაშლი")     ; Georgian, apple (vashli)
+                            (requirement '("マンゴー"))))
+  (define b (test-partition (name "マンゴー")  ; Japanese, mango (mangoo)
+                            (requirement '("ვაშლი"))))
+  (guard (exception ((topology-cycle? exception)
+                     (exception-message exception)))
+    (topo-sort
+     (collect-nodes
+      (layout (disks (list (test-disk (name "d") (partitions (list a b))))))))
+    #f))
+
 (define (walk-trace layout mode)
   (define state (mock-state))
   (walk layout (mock-runtime state) mode)
@@ -133,6 +160,13 @@
 
     (test-assert "orders a shared dependency so it precedes both children"
       (shared-dependency-ordered?))
+
+    (test-equal "resolves dependency edges between non-Latin names"
+      (reverse %fruit-chain)
+      (partition-names (topo-sort (collect-nodes (fruit-chain-layout)))))
+
+    (test-assert "the cycle error names the non-Latin node it reached"
+      (string-contains (fruit-cycle-message) "ვაშლი"))
 
     (test-assert "raises &topology-cycle when the graph contains a cycle"
       (guard (exception ((topology-cycle? exception) #t))
