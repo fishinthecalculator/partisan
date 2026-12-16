@@ -266,7 +266,6 @@ usable sector ~a"
 
 (define gpt-storage
   (storage
-   (name 'gpt)
    (schema gpt-schema)
    (actions (list (storage-action 'create gpt-create)
                   (storage-action 'mount gpt-noop)

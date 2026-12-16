@@ -115,7 +115,9 @@
                "partisan"
                ((directory
                  "types"
-                 ((scheme-file "test-partition") (scheme-file "test-disk")))))
+                 ((scheme-file "test-partition")
+                  (scheme-file "test-disk")
+                  (scheme-file "test-renamed")))))
               (directory
                "discovery"
                ((text-file "maddy-ferguson")

@@ -27,7 +27,6 @@
 
 (define test-partition-storage
   (storage
-   (name 'test-partition)
    (schema test-partition-schema)
    (actions
     (list (storage-action 'mount

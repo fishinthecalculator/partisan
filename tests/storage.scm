@@ -6,6 +6,7 @@
   #:use-module (partisan schema)
   #:use-module (partisan schema fields)
   #:use-module (partisan storage)
+  #:use-module (partisan types test-renamed)
   #:use-module ((tests helpers files)
                 #:select (%fixture-storage-path))
   #:use-module (ice-9 exceptions)
@@ -19,11 +20,15 @@
 over"
     (parameterize ((%partisan-storage-path %fixture-storage-path))
       (define names (fold-storages
-                     (lambda (s acc) (cons (storage-name s) acc))
+                     (lambda (s acc) (cons (storage-selector s) acc))
                      '()))
       (and (memq 'test-disk names)
            (memq 'test-partition names)
            #t)))
+
+  (test-eq "storage-selector is the constructor of the storage's schema"
+    'test-renamed-node
+    (storage-selector test-renamed-storage))
 
   (test-equal "an empty search path folds to the seed value"
     'seed

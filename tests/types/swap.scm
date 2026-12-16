@@ -39,7 +39,7 @@
 
 (test-group "swap-storage"
   (test-eq "name field is the selector symbol"
-    'swap (storage-name swap-storage)))
+    'swap (storage-selector swap-storage)))
 
 (test-group "create"
   (test-equal "destroy? runtime emits mkswap on the device"

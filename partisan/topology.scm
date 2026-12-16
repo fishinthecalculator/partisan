@@ -22,6 +22,9 @@
             layout-disks
             layout-source-location
 
+            node-schema
+            node-selector
+
             fold-layout
             collect-nodes
             topo-sort
@@ -59,6 +62,18 @@ the layout)."
       (lambda (exn) #f)
     (lambda () (find-storage-for-record record))
     #:unwind? #t))
+
+(define (node-schema node)
+  "Return the @code{<schema>} describing NODE: @code{layout-schema} for the
+toplevel @code{<layout>}, the schema of NODE's @code{<storage>} otherwise.
+Raise @code{&unknown-storage-type} when no storage handles NODE."
+  (match node
+    ((? layout?) layout-schema)
+    (_ (storage-schema (find-storage-for-record node)))))
+
+(define (node-selector node)
+  "Return the symbol layout files use to build NODE."
+  (schema-selector (node-schema node)))
 
 (define (storage-selected? value)
   (and (struct? value)
@@ -126,7 +141,7 @@ toplevel @code{<layout>}."
 
 (define (node-key node)
   (define strategy (try-find-storage-for-record node))
-  (cons (and strategy (storage-name strategy))
+  (cons (and strategy (storage-selector strategy))
         (node-name node)))
 
 (define (topology-cycle-error node)

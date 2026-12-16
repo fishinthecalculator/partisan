@@ -45,7 +45,7 @@
 
 (test-group "disk-storage"
   (test-eq "name field is the selector symbol"
-    'disk (storage-name disk-storage))
+    'disk (storage-selector disk-storage))
 
   (test-equal "create records no exec calls on a mock runtime"
     '()

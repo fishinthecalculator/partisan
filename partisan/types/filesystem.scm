@@ -416,7 +416,6 @@ PATH, a @file{/proc/mounts} file."
 
 (define filesystem-storage
   (storage
-   (name 'filesystem)
    (schema filesystem-schema)
    (actions (list (storage-action 'create filesystem-create)
                   (storage-action 'mount filesystem-mount)

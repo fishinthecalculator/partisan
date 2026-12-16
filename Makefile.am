@@ -93,6 +93,7 @@ EXTRA_DIST = README.md \
              tests/helpers/types/swap.scm \
              tests/fixtures/partisan/types/test-partition.scm \
              tests/fixtures/partisan/types/test-disk.scm \
+             tests/fixtures/partisan/types/test-renamed.scm \
              tests/fixtures/discovery/maddy-ferguson \
              tests/fixtures/discovery/types/broken.scm \
              tests/fixtures/discovery/types/laura-palmer.scm \

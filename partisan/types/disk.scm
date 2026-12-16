@@ -35,7 +35,6 @@ typically @code{/dev/disk/by-id/…} on a real system.")
 
 (define disk-storage
   (storage
-   (name 'disk)
    (schema disk-schema)
    (actions (list (storage-action 'create disk-noop)
                   (storage-action 'mount disk-noop)

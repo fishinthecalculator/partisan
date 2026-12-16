@@ -34,7 +34,6 @@
 
 (define test-disk-storage
   (storage
-   (name 'test-disk)
    (schema test-disk-schema)
    (actions
     (list (storage-action 'mount

@@ -9,6 +9,7 @@
   #:export (schema
             schema?
             schema-record-type
+            schema-selector
             schema-fields
             schema-documentation
 
@@ -37,6 +38,10 @@
   ;; The record-type descriptor of this schema, as produced by
   ;; define-record-type*.
   (record-type schema-record-type)
+
+  ;; Symbol naming the constructor layout files call to build an instance,
+  ;; as given to define-schema.
+  (selector schema-selector)
 
   ;; List of <schema-field> records, in declaration order.
   (fields schema-fields)
@@ -204,4 +209,5 @@ TYPE-EXPRESSION evaluates to a field-type record."
                  record-clause ...)
                (define schema-name
                  (schema (record-type record-type-descriptor)
+                         (selector 'constructor)
                          (fields (list schema-field-form ...)))))))))))

@@ -154,7 +154,6 @@ a @file{/proc/swaps} file."
 
 (define swap-storage
   (storage
-   (name 'swap)
    (schema swap-schema)
    (actions (list (storage-action 'create swap-create)
                   (storage-action 'mount swap-mount)

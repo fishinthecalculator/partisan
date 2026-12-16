@@ -25,6 +25,10 @@
              "Whether to set the boot flag."
              (default #f)))
 
+(define-schema <orchard> plant-orchard make-orchard orchard? orchard-schema
+  (owner orchard-owner %symbol
+         "Orchard owner."))
+
 (test-group "record construction"
   (define instance
     (garden (owner 'hajar)
@@ -61,7 +65,15 @@
 
   (test-eq "fields without (example …) carry %unset on the example field"
     %unset
-    (schema-field-example (first fields))))
+    (schema-field-example (first fields)))
+
+  (test-eq "the selector is the constructor given to define-schema"
+    'garden
+    (schema-selector garden-schema))
+
+  (test-eq "the selector ignores the record type name"
+    'plant-orchard
+    (schema-selector orchard-schema)))
 
 (test-group "schema-field sanitiser alias"
   (define fields (schema-fields garden-schema))

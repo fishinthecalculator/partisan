@@ -81,7 +81,7 @@
 
 (test-group "filesystem-storage"
   (test-eq "name field is the selector symbol"
-    'filesystem (storage-name filesystem-storage)))
+    'filesystem (storage-selector filesystem-storage)))
 
 (test-group "create"
   (test-equal "ext4 emits a mkfs.ext4 argv"

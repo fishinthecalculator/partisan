@@ -83,7 +83,7 @@
 
 (test-group "partition-storage"
   (test-eq "name field is the selector symbol"
-    'partition (storage-name partition-storage))
+    'partition (storage-selector partition-storage))
 
   (test-equal "create records no exec calls on a mock runtime"
     '()

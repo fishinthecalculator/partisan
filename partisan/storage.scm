@@ -13,7 +13,7 @@
   #:use-module (srfi srfi-1)
   #:export (storage
             storage?
-            storage-name
+            storage-selector
             storage-schema
             storage-actions
             storage-specs
@@ -59,9 +59,6 @@
 ;;; instance.
 (define-record-type* <storage> storage
   make-storage storage?
-
-  ;; A symbol. The name of the schema record.
-  (name storage-name)
 
   ;; <schema> value.
   (schema storage-schema)
@@ -109,6 +106,11 @@
 ;;;
 ;;; Helpers.
 ;;;
+
+(define (storage-selector storage)
+  "Return the symbol layout files use to build an instance of STORAGE: the
+selector of its schema."
+  (schema-selector (storage-schema storage)))
 
 (define (storage-action key procedure)
   "Build an entry for the @code{actions} field of @code{<storage>}.

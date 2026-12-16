@@ -153,7 +153,6 @@ already present"
 
 (define btrfs-subvolume-storage
   (storage
-   (name 'btrfs-subvolume)
    (schema btrfs-subvolume-schema)
    (actions (list (storage-action 'create btrfs-subvolume-create)
                   (storage-action 'mount btrfs-subvolume-mount)
