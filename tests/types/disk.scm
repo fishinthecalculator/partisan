@@ -12,12 +12,6 @@
   #:use-module (ice-9 receive)
   #:use-module (srfi srfi-64))
 
-;;; The tests below drive the public surface of (partisan types disk):
-;;; schema rejection of malformed values, the selector-symbol
-;;; bound on disk-storage, and the noop nature of the three channels.
-;;; Nothing here pokes private helpers, asserts on slot defaults, or
-;;; exercises (guix records) machinery.
-
 (define %valid-content
   ;; Any struct value satisfies the %layout-node sanitiser; a
   ;; <gpt-table> from (partisan parted) gives a stable instance with no

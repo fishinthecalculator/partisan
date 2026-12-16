@@ -13,18 +13,9 @@
 ;;; Some of this code has been adapted from Guix test/discovery.scm.
 ;;; Check out the original, it's remarkable.
 
-;;; These tests are based on the fixture tree under tests/fixtures/discovery.
-;;; The test environment puts tests/fixtures on GUILE_LOAD_PATH, so its
-;;; modules are named (discovery ...):
-;;;
-;;;   <root>/discovery/types/laura-palmer.scm    ; laura-palmer-record
-;;;   <root>/discovery/maddy-ferguson            ; symlink to <root>/discovery/types
-;;;   <root>/discovery/types/sub/dale-cooper.scm ; dale-cooper-record
-;;;   <root>/discovery/types/mike.scm            ; shared-record
-;;;   <root>/discovery/types/leland-palmer.scm   ; re-exports shared-record
-;;;   <root>/discovery/types/unbound.scm         ; exports an undefined name
-;;;   <root>/discovery/types/broken.scm          ; raises on load
-;;;   <root>/discovery/types/notes.txt           ; non-Scheme, must be ignored
+;;; Tests run against the (discovery ...) fixture modules under
+;;; tests/fixtures/discovery, which cover symlinks, subdirectories,
+;;; re-exports, unbound exports, load errors and non-Scheme files.
 
 (define %fixture-root
   (string-append (or (getenv "abs_top_srcdir") ".") "/tests/fixtures"))

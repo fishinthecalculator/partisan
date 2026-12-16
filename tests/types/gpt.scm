@@ -11,15 +11,9 @@
   #:use-module (srfi srfi-13)
   #:use-module (srfi srfi-64))
 
-;;; Drives the create-side idempotency probe of (partisan types gpt),
-;;; the only consumer of its lsblk-JSON parsing.  The parsing now goes
-;;; through define-json-type records (scm->lsblk-report /
-;;; scm->block-device) rather than hand-walked guile-json alists, so
-;;; these tests double as the regression harness for that rewrite: a
-;;; matching probe must be parsed field-for-field well enough that
-;;; gpt-create recognises the on-disk table and skips the destructive
-;;; commit.  The lsblk output is injected through the mock-runtime's
-;;; capture, so no test reads a real block device.
+;;; Regression tests for the lsblk JSON parsing behind the 'gpt-create'
+;;; idempotency probe: a matching table must be recognized and the commit
+;;; skipped.
 
 (define* (build-gpt #:key (device "/dev/sda") (name "main-gpt")
                     (esp-name "esp") (root-name "root"))
@@ -35,11 +29,8 @@
                     (start-sector 22528) (end-sector 480127)
                     (filesystem-type-name "ext4"))))))
 
-;; lsblk --json --bytes output whose two partitions reproduce build-gpt's
-;; tuples exactly: START counts 512-byte units, SIZE is bytes, so a
-;; 20480-sector ESP is 10485760 bytes and a 457600-sector root is
-;; 234291200 bytes.  PARTLABEL is null on the disk itself, as lsblk
-;; renders an absent column.
+;; START is in 512-byte sectors and SIZE in bytes, matching 'build-gpt'.
+;; lsblk renders absent columns, such as PARTLABEL on the disk, as null.
 (define %matching-json
   "{\"blockdevices\":[{\"path\":\"/dev/sda\",\"type\":\"disk\",\"pttype\":\"gpt\",\"partlabel\":null,\"partn\":null,\"start\":null,\"size\":512000000,\"log-sec\":512,\"children\":[{\"path\":\"/dev/sda1\",\"type\":\"part\",\"pttype\":\"gpt\",\"partlabel\":\"esp\",\"partn\":1,\"start\":2048,\"size\":10485760,\"log-sec\":512},{\"path\":\"/dev/sda2\",\"type\":\"part\",\"pttype\":\"gpt\",\"partlabel\":\"root\",\"partn\":2,\"start\":22528,\"size\":234291200,\"log-sec\":512}]}]}")
 
@@ -99,10 +90,8 @@
       (string-contains (get-output-string warnings) "/dev/sda")))
 
   (test-assert "a differing on-disk table is not skipped"
-    ;; A one-partition probe against the two-partition layout must fail
-    ;; the match, so gpt-create proceeds to commit.  The device does not
-    ;; exist, so the commit raises rather than touching anything; what
-    ;; the test asserts is only that the skip warning did NOT fire.
+    ;; The device does not exist, so the commit raises; only check that the
+    ;; skip warning did not fire.
     (receive (state) (mock-state)
       (define warnings (open-output-string))
       (parameterize ((current-warning-port warnings))

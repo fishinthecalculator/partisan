@@ -21,11 +21,8 @@
             partition-storage))
 
 ;;;
-;;; The user facing partition record.  Distinct from
-;;; @code{<partition-spec>} from (partisan parted), which is the
-;;; low-level value.
-;;; @code{partition}s have no side effects of their own. @code{filesystem}s,
-;;; their children, do.
+;;; User-facing partition record, as opposed to the low-level
+;;; '<partition-spec>' of (partisan parted).  It has no side effects.
 ;;;
 
 (define-schema <partition> partition make-partition partition? partition-schema

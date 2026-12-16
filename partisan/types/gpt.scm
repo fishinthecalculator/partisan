@@ -124,10 +124,9 @@ usable sector ~a"
   (* %alignment-sectors
      (quotient (+ sector (- %alignment-sectors 1)) %alignment-sectors)))
 
-;; Return the last usable @acronym{LBA, logical block address} of the
-;; disk SELF describes.  Raises @code{&medium-size-required} when SELF has
-;; no @code{size}; PARTITION is the size-based partition that forced the
-;; lookup, for the error.
+;; Return the last usable LBA (Logical Block Address) of the disk SELF
+;; describes.  PARTITION is the size-based partition that needed it,
+;; reported if SELF has no size.
 (define (medium-last-usable-sector self partition)
   (define size (gpt-size self))
   (when (unset? size)
@@ -135,18 +134,12 @@ usable sector ~a"
   (- (quotient size %sector-size) %gpt-backup-sectors))
 
 ;;;
-;;; A pure transformation that maps each high level partition record
-;;; into the libparted facing spec @code{(partisan parted)} consumes.
-;;; Partitions that declare a @code{size} instead of explicit sectors
-;;; are laid out sequentially, in declaration order, each aligned to
-;;; @code{%alignment-sectors}. A @code{size} of @code{remaining} fills
-;;; the medium to its last usable sector.
+;;; Partitions declaring a 'size' are laid out sequentially, in declaration
+;;; order, each aligned to '%alignment-sectors'.
 ;;;
 
-;; Return a @code{(START . END)} pair, the inclusive start and end LBA
-;; of PARTITION given CURSOR, the first free sector after the previous
-;; partition.  Raises when PARTITION's geometry is over or
-;; under-specified, or when a size based partition runs past the medium.
+;; Return the inclusive (START . END) LBAs of PARTITION, where CURSOR is
+;; the first free sector after the previous partition.
 (define (resolve-partition-geometry self partition cursor)
   (define size (partition-size partition))
   (define start (partition-start-sector partition))
@@ -183,10 +176,8 @@ usable sector ~a"
     (partition-filesystem-type-name partition))
    (flags (partition-flags partition))))
 
-;; Return the ordered list of @code{partition-spec} records for SELF, resolving
-;; every @code{partition} record to concrete sectors.  Raises
-;; @code{&gpt-non-partition-child} for any child that is not a
-;; @code{partition} record.
+;; Return the 'partition-spec' records for SELF's partitions, in order,
+;; resolved to concrete sectors.
 (define (place-partitions self)
   (define (place partitions cursor specs)
     (match partitions
@@ -245,11 +236,8 @@ usable sector ~a"
 (define (tuple<? left right)
   (< (car left) (car right)))
 
-;; Return @code{#t} when the disk from @code{(gpt-table-device TABLE)}
-;; already carries a GPT table whose partitions match TABLE's (same
-;; count, and same number, PARTLABEL and inclusive sector range).
-;; Reads the live table through @code{runtime-capture}.  Returns @code{#f} on
-;; failure.
+;; Return #t when TABLE's disk already carries a GPT whose partitions
+;; match TABLE's in number, PARTLABEL and sector range.
 (define (gpt-table-matches? table runtime)
   (define device (probe-block-device runtime (gpt-table-device table)))
   (define (same-partitions? declared probed)

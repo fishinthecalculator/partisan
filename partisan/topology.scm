@@ -196,17 +196,9 @@ cycle."
     (_
      (raise-exception (unknown-walk-mode-error mode)))))
 
-;; The sorting requirement is the one Guix' installer meets with
-;; sort-partitions (gnu/installer/parted.scm): partitions are
-;; mounted "so that the more nested mount-point comes last", and
-;; unmounted in the reverse order.  Here the key is the component count
-;; of the path each node's <storage> declares through mount-path, and
-;; the sort is stable, so nodes attaching at no path and nodes with
-;; equally deep targets keep their dependency order.
-;;
-;; Return the nesting depth of the path NODE's mount action attaches at:
-;; 0 when it attaches at no path, 1 for "/", one more for each further
-;; path component.
+;; Return the nesting depth of NODE's mount path: 0 for none, 1 for "/".
+;; Mounting by increasing depth, like Guix's 'sort-partitions', with a
+;; stable sort keeps dependency order among equal depths.
 (define (mount-path-depth node)
   (define strategy (try-find-storage-for-record node))
   (define path (and strategy ((storage-mount-path strategy) node)))

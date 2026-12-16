@@ -1,10 +1,8 @@
 ;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;; Copyright © 2026 Giacomo Leidi <therewasa@fishinthecalculator.me>
 
-;;; Minimal storage type driving the (tests topology) test suite: a
-;;; named leaf whose requirement slot names the sibling partitions it
-;;; depends on, and whose mount and unmount actions record themselves
-;;; through the runtime.
+;;; Minimal storage type for the (tests topology) suite: its mount and
+;;; unmount actions record themselves through the runtime.
 
 (define-module (partisan types test-partition)
   #:use-module (partisan runtime)

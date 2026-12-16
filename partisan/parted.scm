@@ -90,12 +90,9 @@
   (enumeration bios-grub boot esp hidden lba legacy-boot lvm
                msft-data msft-reserved raid root swap))
 
-;; libparted 3.7 converts a GPT partition name to UCS-2LE, terminating
-;; NUL included, into the 72 bytes of the GPT entry
-;; (gpt_partition_set_name in libparted/labels/gpt.c).  A character
-;; outside the Basic Multilingual Plane fails the conversion and leaves
-;; the name empty; a 36th character leaves no room for the NUL and makes
-;; libparted warn, more are cut off.
+;; libparted 3.7 stores the name as NUL-terminated UCS-2LE in 72 bytes
+;; ('gpt_partition_set_name'): a character outside the BMP empties it, and a
+;; 36th leaves no room for the NUL.
 (define %gpt-partition-name-max-length 35)
 
 ;; A GPT partition name: text normalized to NFC, at most
@@ -380,10 +377,8 @@ free-space, metadata and protected slots."
     (lambda () (eq? 'block-special (stat:type (stat path))))
     #:unwind? #t))
 
-;; Run the post-commit kernel sync dance for DEVICE-PATH through
-;; RUNTIME's exec hook.  Returns when the device stops returning
-;; non-zero, or after %rereadpt-attempts attempts.  Skips the poll loop
-;; when DEVICE-PATH is a loop device.
+;; Ask the kernel to reread DEVICE-PATH's partition table, retrying up to
+;; '%rereadpt-attempts' times.  Loop devices are not polled.
 (define (rereadpt! device-path runtime)
   (define (loop-device? path)
     (string-prefix? "/dev/loop" path))

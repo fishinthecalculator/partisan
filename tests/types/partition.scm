@@ -11,11 +11,6 @@
   #:use-module (ice-9 receive)
   #:use-module (srfi srfi-64))
 
-;;; The tests below drive the public surface of
-;;; (partisan types partition): schema rejection of malformed values,
-;;; the selector-symbol bound on partition-storage, and the noop
-;;; nature of the three channels.
-
 ;; Return a @code{<partition>} with sensible defaults; EXTRAS is a list
 ;; of @code{(field value)} forms forwarded to the constructor.  Helper so
 ;; each test body keeps its focus on the assertion under test.
