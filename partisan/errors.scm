@@ -10,7 +10,12 @@
             &exception-with-source
             make-exception-with-source
             exception-with-source?
-            exception-source))
+            exception-source
+
+            &exception-with-field-name
+            make-exception-with-field-name
+            exception-with-field-name?
+            exception-field-name))
 
 (define-exception-type &partisan-error &error
   make-partisan-error partisan-error?)
@@ -21,3 +26,9 @@
 (define-exception-type &exception-with-source &partisan-error
   make-exception-with-source exception-with-source?
   (source exception-source))
+
+;;; FIELD-NAME is the schema field symbol the value was rejected for.
+
+(define-exception-type &exception-with-field-name &partisan-error
+  make-exception-with-field-name exception-with-field-name?
+  (field-name exception-field-name))
