@@ -19,6 +19,7 @@
 
             local-runtime
             mock-runtime
+            dry-run-runtime
 
             mock-state
             mock-state?
@@ -172,3 +173,11 @@ return @code{0}."
     (lambda command
       (mock-state-calls-cons! command state)
       (capture-returns command)))))
+
+(define (dry-run-runtime state)
+  "Return a mock-runtime that records into STATE, has the authority to run
+destructive operations, and runs in dry-run mode."
+  (runtime
+   (inherit (mock-runtime state))
+   (destroy? #t)
+   (dry-run? #t)))
