@@ -7,6 +7,7 @@
   #:use-module (partisan schema)
   #:use-module (guix-lib guix records)
   #:use-module (ice-9 exceptions)
+  #:use-module (ice-9 format)
   #:use-module (ice-9 match)
   #:use-module (ice-9 vlist)
   #:use-module (srfi srfi-1)
@@ -122,21 +123,24 @@ KEY is a symbol. PROCEDURE has signature @code{(self runtime) -> void}."
   "Return the procedure registered under KEY in STORAGE's
 @code{actions} alist, or DEFAULT (@code{#f}) when no entry
 matches.  KEY is compared with @code{eq?}."
-  (cond ((assq key (storage-actions storage)) => cdr)
-        (else default)))
+  (match (assq key (storage-actions storage))
+    ((_ . value) value)
+    (#f default)))
 
 (define* (storage-specs-ref storage key #:optional default)
   "Return the procedure registered under KEY in STORAGE's
 @code{specs} alist, or DEFAULT (@code{#f}) when no entry
 matches.  KEY is compared with @code{eq?}."
-  (cond ((assq key (storage-specs storage)) => cdr)
-        (else default)))
+  (match (assq key (storage-specs storage))
+    ((_ . value) value)
+    (#f default)))
 
 (define* (storage-tools-ref storage key #:optional (default '()))
   "Return the list of command strings registered under KEY in STORAGE's
 @code{tools} alist, or DEFAULT (the empty list) when no entry matches."
-  (cond ((assq key (storage-tools storage)) => cdr)
-        (else default)))
+  (match (assq key (storage-tools storage))
+    ((_ . value) value)
+    (#f default)))
 
 ;;;
 ;;; Errors
@@ -209,13 +213,10 @@ storage twice."
    (all-storage-modules)))
 
 (define (module-exports-value? module value)
-  (define found #f)
-  (module-map (lambda (symbol variable)
-                (when (and (variable-bound? variable)
-                           (eq? (variable-ref variable) value))
-                  (set! found #t)))
-              module)
-  found)
+  (any (lambda (variable)
+         (and (variable-bound? variable)
+              (eq? (variable-ref variable) value)))
+       (module-map (lambda (symbol variable) variable) module)))
 
 (define (storage-defining-module strategy)
   "Return the name of the module reachable through
@@ -238,8 +239,8 @@ or @code{#f} when no reachable module does."
 for RECORD's record type.  Raise @code{&unknown-storage-type} when
 RECORD's record type has no registered storage."
   (define descriptor (record-type-descriptor record))
-  (cond ((vhash-assq descriptor (build-record-type-dispatch-table))
-         => cdr)
-        (else
-         (raise-exception
-          (unknown-storage-type-error (record-type-name descriptor))))))
+  (match (vhash-assq descriptor (build-record-type-dispatch-table))
+    ((_ . strategy) strategy)
+    (#f
+     (raise-exception
+      (unknown-storage-type-error (record-type-name descriptor))))))
