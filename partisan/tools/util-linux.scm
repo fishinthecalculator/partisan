@@ -50,10 +50,19 @@
 ;;; blkid.
 ;;;
 
+;; The blkid export keys whose values are labels.  Labels read from a
+;; disk are normalized to NFC, like the labels of a layout, so the two
+;; compare equal however the label was written.
+(define %blkid-label-keys '("LABEL" "PARTLABEL"))
+
 (define (blkid-variable->pair line)
   (define result (string-split line #\=))
+  (define (value key raw)
+    (if (member key %blkid-label-keys)
+        (string-normalize-nfc raw)
+        raw))
   (and (= 2 (length result))
-       (cons (first result) (second result))))
+       (cons (first result) (value (first result) (second result)))))
 
 (define (blkid-fields runtime device)
   "Return the @code{KEY=VALUE} pairs @code{blkid -o export} reports for
@@ -140,12 +149,33 @@ string) for DEVICES, or every block device when DEVICES is empty."
 (define-json-type <lsblk-report>
   (blockdevices "blockdevices" #(<block-device)))
 
+;; The lsblk JSON keys whose values are labels.
+(define %lsblk-label-keys '("label" "partlabel"))
+
+;; Return NODE, parsed lsblk JSON, with every label normalized to NFC.
+;; JSON objects are alists and arrays are vectors.
+(define (normalize-lsblk-labels node)
+  (define (normalize-entry entry)
+    (match entry
+      (((? (lambda (key) (member key %lsblk-label-keys)) key)
+        . (? string? label))
+       (cons key (string-normalize-nfc label)))
+      ((key . value)
+       (cons key (normalize-lsblk-labels value)))))
+  (match node
+    ((? vector?)
+     (list->vector (map normalize-lsblk-labels (vector->list node))))
+    ((? list?)
+     (map normalize-entry node))
+    (_ node)))
+
 ;; Parse 'lsblk --json' STDOUT into a list of top level block-device
 ;; records, or the empty list when STDOUT is empty or unparseable.
 (define (parse-lsblk-devices stdout)
   (define devices (false-if-exception
                    (lsblk-report-blockdevices
-                    (scm->lsblk-report (json-string->scm stdout)))))
+                    (scm->lsblk-report
+                     (normalize-lsblk-labels (json-string->scm stdout))))))
   (if (list? devices) devices '()))
 
 (define* (lsblk-devices runtime columns #:optional (devices '()))

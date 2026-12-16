@@ -48,6 +48,11 @@
 (define %mismatching-json
   "{\"blockdevices\":[{\"path\":\"/dev/sda\",\"type\":\"disk\",\"pttype\":\"gpt\",\"partlabel\":null,\"partn\":null,\"start\":null,\"size\":512000000,\"log-sec\":512,\"children\":[{\"path\":\"/dev/sda1\",\"type\":\"part\",\"pttype\":\"gpt\",\"partlabel\":\"esp\",\"partn\":1,\"start\":2048,\"size\":10485760,\"log-sec\":512}]}]}")
 
+;; %matching-json with the esp label written decomposed (NFD) by
+;; another tool: French, peach (pêche).
+(define %decomposed-label-json
+  "{\"blockdevices\":[{\"path\":\"/dev/sda\",\"type\":\"disk\",\"pttype\":\"gpt\",\"partlabel\":null,\"partn\":null,\"start\":null,\"size\":512000000,\"log-sec\":512,\"children\":[{\"path\":\"/dev/sda1\",\"type\":\"part\",\"pttype\":\"gpt\",\"partlabel\":\"pe\u0302che\",\"partn\":1,\"start\":2048,\"size\":10485760,\"log-sec\":512},{\"path\":\"/dev/sda2\",\"type\":\"part\",\"pttype\":\"gpt\",\"partlabel\":\"root\",\"partn\":2,\"start\":22528,\"size\":234291200,\"log-sec\":512}]}]}")
+
 ;; A destroy? runtime whose capture serves JSON for every command — the
 ;; lsblk probe gpt-create issues before deciding whether to commit.
 (define (probe-runtime state json)
@@ -122,6 +127,17 @@
             (and (string-contains (get-output-string warnings)
                                   %fruit-device)
                  #t))))
+
+  (test-equal "a decomposed label on disk matches its precomposed declaration"
+    (list %probe-command)
+    (receive (state) (mock-state)
+      (parameterize ((current-warning-port (open-output-string)))
+        ((storage-actions-ref gpt-storage 'create)
+         (build-gpt #:esp-name "p\u00eache") ; French, peach, precomposed ê
+                                             ; (NFC)
+         (probe-runtime state %decomposed-label-json)))
+      ;; Skip means no libparted commit — the probe is the only call.
+      (mock-state-replay state)))
 
   (test-equal "the record keeps its non-Latin name"
     "яблоко"                            ; Russian, apple (yabloko)

@@ -52,7 +52,8 @@ TESTS = tests/parted.scm \
         tests/discovery.scm \
         tests/types/disk.scm \
         tests/types/partition.scm \
-        tests/types/gpt.scm
+        tests/types/gpt.scm \
+        tests/tools/util-linux.scm
 
 TEST_EXTENSIONS = .scm
 SCM_LOG_DRIVER =                                \
