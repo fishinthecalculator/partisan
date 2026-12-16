@@ -54,6 +54,7 @@
                 #:select (device-path
                           disk-device))
   #:export (%partition-flag-name
+            %gpt-partition-name
 
             gpt-table
             gpt-table?
@@ -89,6 +90,34 @@
   (enumeration bios-grub boot esp hidden lba legacy-boot lvm
                msft-data msft-reserved raid root swap))
 
+;; libparted 3.7 converts a GPT partition name to UCS-2LE, terminating
+;; NUL included, into the 72 bytes of the GPT entry
+;; (gpt_partition_set_name in libparted/labels/gpt.c).  A character
+;; outside the Basic Multilingual Plane fails the conversion and leaves
+;; the name empty; a 36th character leaves no room for the NUL and makes
+;; libparted warn, more are cut off.
+(define %gpt-partition-name-max-length 35)
+
+;; A GPT partition name: text normalized to NFC, at most
+;; %gpt-partition-name-max-length characters, all in the Basic
+;; Multilingual Plane.
+(define %gpt-partition-name
+  (field-type
+   (name 'gpt-partition-name)
+   (sanitiser
+    (lambda* (value source)
+      (define (basic-multilingual-plane? char)
+        (<= (char->integer char) #xFFFF))
+      (define name
+        (and (string? value) (string-normalize-nfc value)))
+      (if (and name
+               (<= (string-length name) %gpt-partition-name-max-length)
+               (string-every basic-multilingual-plane? name))
+          name
+          (raise-exception
+           (field-type-error %gpt-partition-name value source)))))
+   (example "root")))
+
 (define (parted-error message)
   (make-exception
    (make-parted-error)
@@ -122,9 +151,10 @@ the runtime is not authorised"
   partition-spec-schema
   (number partition-spec-number %integer
           "1 based GPT slot number this partition occupies.")
-  (name partition-spec-name %string
+  (name partition-spec-name %gpt-partition-name
         "Partition name, written into the GPT partition entry (PARTLABEL on
-Linux).")
+Linux).  At most 35 characters, none outside the Unicode Basic
+Multilingual Plane.")
   (start-sector partition-spec-start-sector %integer
                 "First LBA sector belonging to this partition.")
   (end-sector partition-spec-end-sector %integer

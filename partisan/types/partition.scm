@@ -29,8 +29,10 @@
 ;;;
 
 (define-schema <partition> partition make-partition partition? partition-schema
-  (name partition-name %string
-        "Name of the partition, it is also used as the PARTLABEL value.")
+  (name partition-name %gpt-partition-name
+        "Name of the partition, it is also used as the PARTLABEL value.
+At most 35 characters, none outside the Unicode Basic Multilingual
+Plane, the GPT partition entry stores it as UCS-2.")
   (number partition-number %integer
           "1 index based GPT slot this partition occupies.")
   (start-sector partition-start-sector (maybe %integer)

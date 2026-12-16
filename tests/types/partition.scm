@@ -62,7 +62,29 @@
 
   (test-equal "keeps a non-Latin name"
     "苹果"                              ; Chinese, apple (pingguo)
-    (partition-name (build-partition #:name "苹果"))))
+    (partition-name (build-partition #:name "苹果")))
+
+  (test-equal "normalizes the name to NFC"
+    "p\u00eache"                       ; French, peach, precomposed ê (NFC)
+    (partition-name
+     (build-partition #:name "pe\u0302che"))) ; French, peach, decomposed ê
+                                              ; (NFD)
+
+  (test-equal "accepts a name of 35 characters"
+    35
+    (string-length
+     (partition-name
+      (build-partition #:name (make-string 35 #\梨))))) ; Chinese, pear (li)
+
+  (test-assert "rejects a name longer than 35 characters"
+    (guard (exn ((field-type-violation? exn) #t))
+      (build-partition #:name (make-string 36 #\梨)) ; Chinese, pear (li)
+      #f))
+
+  (test-assert "rejects a name outside the Basic Multilingual Plane"
+    (guard (exn ((field-type-violation? exn) #t))
+      (build-partition #:name "\U01F34E")  ; red apple emoji, U+1F34E
+      #f)))
 
 (test-group "partition-storage"
   (test-eq "name field is the selector symbol"

@@ -7,6 +7,7 @@
   #:use-module (partisan parted errors)
   #:use-module (partisan parted operations)
   #:use-module (partisan runtime)
+  #:use-module (partisan schema fields)
   #:use-module (guix-lib guix records)
   #:use-module (ice-9 exceptions)
   #:use-module (ice-9 match)
@@ -157,6 +158,11 @@
                    (compile-operations
                     (build-table
                      (build-spec 1 2048 1050623 'name "マンゴー"))))))
+
+  (test-assert "partition-spec rejects a name outside the Basic Multilingual Plane"
+    (guard (exn ((field-type-violation? exn) #t))
+      (build-spec 1 2048 1050623 'name "\U01F34E") ; red apple emoji, U+1F34E
+      #f))
 
   (test-equal "set-system rendering"
     '("libparted" "set-system" "/dev/sda" "1" "ext4")
