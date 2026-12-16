@@ -165,7 +165,7 @@
                        (capture-yields "DEVNAME=/dev/sda2\nTYPE=ext4\n"))))
       (mock-state-replay state)))
 
-  (test-assert "the idempotent skip warns the operator"
+  (test-assert "the idempotent skip warns the user"
     (receive (state) (mock-state)
       (define warning (open-output-string))
       (parameterize ((current-warning-port warning))

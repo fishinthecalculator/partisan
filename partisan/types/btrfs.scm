@@ -1,0 +1,197 @@
+;;; SPDX-License-Identifier: GPL-3.0-or-later
+;;; Copyright © 2026 Giacomo Leidi <therewasa@fishinthecalculator.me>
+
+(define-module (partisan types btrfs)
+  #:use-module (partisan errors)
+  #:use-module (partisan introspection)
+  #:use-module (partisan log)
+  #:use-module (partisan runtime)
+  #:use-module (partisan schema)
+  #:use-module (partisan schema fields)
+  #:use-module (partisan storage)
+  #:use-module (partisan topology)
+  #:use-module (partisan types filesystem)
+  #:use-module (partisan types btrfs errors)
+  #:use-module (partisan tools btrfs-progs)
+  #:use-module ((partisan tools coreutils)
+                #:select (make-directory*!))
+  #:use-module ((partisan tools util-linux)
+                #:select (mount! umount!))
+  #:use-module (ice-9 exceptions)
+  #:use-module (ice-9 match)
+  #:use-module (srfi srfi-1)
+  #:export (btrfs-subvolume
+            btrfs-subvolume?
+            btrfs-subvolume-schema
+            btrfs-subvolume-name
+            btrfs-subvolume-device
+            btrfs-subvolume-path
+            btrfs-subvolume-mountpoint
+            btrfs-subvolume-mount-options
+            btrfs-subvolume-create-mountpoint?
+
+            btrfs-subvolume-storage
+
+            subvolumes-match-their-filesystem))
+
+;;;
+;;; Schema.
+;;;
+
+(define-schema <btrfs-subvolume> btrfs-subvolume
+  make-btrfs-subvolume btrfs-subvolume?
+
+  btrfs-subvolume-schema
+  (name btrfs-subvolume-name %string
+        "Identifier carried by cross-node dependency edges.")
+  (device btrfs-subvolume-device %absolute-file-name
+          "Block device of the enclosing btrfs filesystem; must equal \
+its @code{device}.")
+  (subvolume-path btrfs-subvolume-path %relative-file-name
+                  "Path relative to the btrfs top level, such as \
+@code{\"@@home\"}, passed as the @code{subvol=} mount option.")
+  (mountpoint btrfs-subvolume-mountpoint (maybe %absolute-file-name)
+              "Where to mount the subvolume, or @code{%unset} to create it \
+without mounting it."
+              (default %unset))
+  (mount-options btrfs-subvolume-mount-options (list-of %argument)
+                 "Options passed to @command{mount -o} after @code{subvol=}, \
+such as @code{(\"compress=zstd\" \"noatime\")}."
+                 (default '()))
+  (create-mount-point? btrfs-subvolume-create-mountpoint? %boolean
+                       "Whether the mount channel should @code{mkdir \
+-p} the mountpoint before mounting."
+                       (default #t)))
+
+;; Mount the top level by its fixed identifier 5 (btrfs(5)).
+(define %top-level-mount-options "subvolid=5")
+
+(define (btrfs-subvolume-create self runtime)
+  (define device (btrfs-subvolume-device self))
+  (define path (btrfs-subvolume-path self))
+
+  (unless (runtime-destroy? runtime)
+    (raise-exception (destructive-subvolume-creation-error device path)))
+
+  (define scratch (scratch-directory runtime device))
+  (define target (string-append scratch "/" path))
+
+  (mount! runtime device scratch
+          #:type "btrfs"
+          #:options %top-level-mount-options)
+
+  (if (and (not (runtime-dry-run? runtime))
+           (not (runtime-force? runtime))
+           (btrfs-subvolume-present? runtime target))
+      (warn "skipping creation of btrfs subvolume ~a on ~a: \
+already present"
+            path device)
+      (btrfs-subvolume-create! runtime target))
+
+  (umount! runtime scratch))
+
+(define (subvolume-mount-options-string self)
+  (string-join (cons (string-append "subvol=" (btrfs-subvolume-path self))
+                     (btrfs-subvolume-mount-options self))
+               ","))
+
+(define (btrfs-subvolume-mount self runtime)
+  (define declared (btrfs-subvolume-mountpoint self))
+
+  (define (attach)
+    (define target (prepend-root-mount (runtime-root-mount runtime)
+                                       declared))
+    (unless (procfs-mounted-at? target)
+      (when (btrfs-subvolume-create-mountpoint? self)
+        (make-directory*! runtime target))
+      (mount! runtime (btrfs-subvolume-device self) target
+              #:type "btrfs"
+              #:options (subvolume-mount-options-string self))))
+
+  (unless (unset? declared)
+    (attach)))
+
+(define (btrfs-subvolume-unmount self runtime)
+  (define declared (btrfs-subvolume-mountpoint self))
+  (unless (unset? declared)
+    (umount! runtime
+             (prepend-root-mount (runtime-root-mount runtime) declared))))
+
+(define (btrfs-subvolume-introspect facts runtime)
+  (define reference-name (block-device-reference-name facts))
+  (define device-path (block-device-facts-device facts))
+  (define root (runtime-root-mount runtime))
+
+  (define subvolume-mounts
+    (filter-map
+     (lambda (candidate)
+       (define relative-path (procfs-subvolume-path candidate))
+       (define rebased (rebase-mountpoint candidate root))
+       (and relative-path rebased (cons relative-path rebased)))
+     (block-device-facts-mountpoints facts)))
+
+  (and (equal? (block-device-facts-filesystem-type facts) "btrfs")
+       (pair? subvolume-mounts)
+       (filesystem
+        (name (string-append reference-name "-fs"))
+        (device device-path)
+        (format 'btrfs)
+        (subvolumes
+         (map (match-lambda
+                ((relative-path . rebased)
+                 (btrfs-subvolume
+                  (name (string-append reference-name "-"
+                                       relative-path))
+                  (device device-path)
+                  (subvolume-path relative-path)
+                  (mountpoint rebased))))
+              subvolume-mounts)))))
+
+;;;
+;;; Storage.
+;;;
+
+(define btrfs-subvolume-storage
+  (storage
+   (name 'btrfs-subvolume)
+   (schema btrfs-subvolume-schema)
+   (actions (list (storage-action 'create btrfs-subvolume-create)
+                  (storage-action 'mount btrfs-subvolume-mount)
+                  (storage-action 'unmount btrfs-subvolume-unmount)))
+   (specs (list (storage-spec 'introspect btrfs-subvolume-introspect)))
+   (tools (list (cons 'create '("mktemp" "mount" "umount" "btrfs"))
+                (cons 'mount '("mount" "mkdir"))
+                (cons 'unmount '("umount"))))
+   (mount-path (lambda (self)
+                 (define declared (btrfs-subvolume-mountpoint self))
+                 (and (not (unset? declared)) declared)))))
+
+;; Raise when NODE's subvolumes are on a non-btrfs format, are not
+;; <btrfs-subvolume> records, or name a device other than NODE's.
+(define (assert-filesystem-subvolumes-well-formed! node)
+  (define subvolumes (filesystem-subvolumes node))
+
+  (unless (null? subvolumes)
+    (unless (eq? (filesystem-format node) 'btrfs)
+      (raise-exception
+       (subvolumes-on-non-btrfs-error (filesystem-name node)
+                                      (filesystem-format node))))
+
+    (for-each
+     (lambda (child)
+       (unless (btrfs-subvolume? child)
+         (raise-exception (filesystem-non-subvolume-child-error child)))
+
+       (unless (string=? (btrfs-subvolume-device child)
+                         (filesystem-device node))
+         (raise-exception
+          (subvolume-device-mismatch-error
+           (btrfs-subvolume-name child)
+           (btrfs-subvolume-device child)
+           (filesystem-device node)))))
+     subvolumes)))
+
+(define-invariant subvolumes-match-their-filesystem
+  (lambda (layout)
+    (for-each assert-filesystem-subvolumes-well-formed!
+              (filter filesystem? (collect-nodes layout)))))

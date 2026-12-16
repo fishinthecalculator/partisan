@@ -41,6 +41,7 @@
             ;; mount / swap / partition table
             mount!
             umount!
+            fallocate!
             mkswap!
             swapon!
             swapoff!
@@ -199,6 +200,11 @@ a comma-separated string."
 ;;;
 ;;; swap.
 ;;;
+
+(define (fallocate! runtime path size)
+  "Allocate SIZE bytes to the file PATH with @command{fallocate} through
+RUNTIME."
+  ((runtime-exec runtime) "fallocate" "-l" (number->string size) path))
 
 (define* (mkswap! runtime device #:key uuid)
   "Format DEVICE as a swap area with @command{mkswap} through RUNTIME,
