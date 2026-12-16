@@ -87,14 +87,14 @@
 
 ;; Local runtime: run commands in the current system
 
+;; Run COMMAND on the local host via 'system*'.  Return the exit code,
+;; or #f if the child was killed by a signal.
 (define (local-exec . command)
-  "Run CMD on the local host via 'system*'.  Return the exit code, or
-#f if the child was killed by a signal."
   (status:exit-val (apply system* command)))
 
+;; Run COMMAND on the local host, capture standard output, and return
+;; three values: EXIT, STDOUT, STDERR.
 (define (local-capture . command)
-  "Run CMD on the local host, capture standard output, and return three
-values: EXIT, STDOUT, STDERR."
   ;; Drain buffered Scheme output before spawning so the child does not inherit
   ;; and replay it onto the captured pipes.
   (force-output (current-output-port))
@@ -171,8 +171,8 @@ values: EXIT, STDOUT, STDERR."
   "Return the calls recorded into STATE so far, most recent first."
   (variable-ref (mock-state-box state)))
 
+;; Prepend COMMAND to STATE's calls list.
 (define (mock-state-calls-cons! command state)
-  "Prepend COMMAND to STATE's calls list."
   (define box (mock-state-box state))
   (variable-set! box (cons command (variable-ref box)))
   state)
@@ -246,9 +246,9 @@ the moment an @code{exec} or @code{capture} invokes a command whose name
 is not in TOOLS."
   (define (checked runner)
     (lambda command
-      (let ((tool (and (pair? command) (car command))))
-        (unless (and tool (member tool tools))
-          (raise-exception (missing-tools-error (list tool)))))
+      (define tool (and (pair? command) (car command)))
+      (unless (and tool (member tool tools))
+        (raise-exception (missing-tools-error (list tool))))
       (apply runner command)))
   (runtime
    (inherit base)
