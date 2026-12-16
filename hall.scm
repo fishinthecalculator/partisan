@@ -45,7 +45,11 @@
  (files (libraries
          ((directory
            "partisan"
-           ((directory "topology" ((scheme-file "errors")))
+           ((directory
+             "parted"
+             ((scheme-file "operations") (scheme-file "errors")))
+            (scheme-file "parted")
+            (directory "topology" ((scheme-file "errors")))
             (scheme-file "topology")
             (scheme-file "storage")
             (scheme-file "errors")
@@ -56,7 +60,8 @@
             (scheme-file "runtime")))))
         (tests ((directory
                  "tests"
-                 ((scheme-file "topology")
+                 ((scheme-file "parted")
+                  (scheme-file "topology")
                   (scheme-file "storage")
                   (scheme-file "schema")
                   (directory "schema" ((scheme-file "fields")))
