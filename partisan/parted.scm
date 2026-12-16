@@ -5,6 +5,7 @@
   #:use-module (partisan parted errors)
   #:use-module (partisan parted operations)
   #:use-module (partisan runtime)
+  #:use-module ((partisan tools util-linux) #:select (blockdev-rereadpt!))
   #:use-module (partisan schema)
   #:use-module (partisan schema fields)
   #:use-module (ice-9 exceptions)
@@ -358,8 +359,7 @@ poll loop when DEVICE-PATH is a loop device."
      ((loop-device? device-path) #t)
      ((<= remaining 0) #t)
      (else
-      (let ((status ((runtime-exec runtime)
-                     "blockdev" "--rereadpt" device-path)))
+      (let ((status (blockdev-rereadpt! runtime device-path)))
         (if (eqv? status 0)
             #t
             (loop (- remaining 1))))))))
