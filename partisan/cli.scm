@@ -21,7 +21,8 @@
   #:use-module (srfi srfi-26)
   #:export (main
             run
-            run-explain))
+            run-explain
+            run-validate))
 
 ;;;
 ;;; The 'partisan' CLI.  Exceptions propagate unchanged to the process
@@ -76,10 +77,22 @@
    (flag (name 'no-color)
          (help "do not colorize output"))))
 
+(define layout-positional
+  (positional (name 'layout) (metavar "LAYOUT")
+              (help "layout file")))
+
+(define validate-parser
+  (argument-parser
+   #:program "parti validate"
+   #:description "Load LAYOUT and check its nodes and invariants."
+   layout-positional))
+
 (define top-parser
   (argument-parser
    #:program "parti"
    #:description "Declarative layout DSL for Guile."
+   (subcommand (name 'validate) (parser validate-parser)
+               (help "check LAYOUT without touching any device"))
    (subcommand (name 'explain) (parser explain-parser)
                (help "show the storage tree LAYOUT describes"))))
 
@@ -161,6 +174,18 @@ unset and @env{TERM} is not @code{dumb}.  Return @code{0}."
   0)
 
 ;;;
+;;; The 'validate' subcommand.
+;;;
+
+(define* (run-validate layout-file
+                       #:key (output (current-output-port)))
+  "Load and validate LAYOUT-FILE, then print @samp{LAYOUT-FILE: OK} on
+OUTPUT.  Return @code{0}."
+  (validate-layout (load-layout layout-file))
+  (format output "~a: OK~%" layout-file)
+  0)
+
+;;;
 ;;; Argument-error rendering.  guile-arguments puts the message in an
 ;;; '&exception-with-message' composed with '&argument-error'.
 ;;;
@@ -209,13 +234,15 @@ unset and @env{TERM} is not @code{dumb}.  Return @code{0}."
       ;; The first subcommand, in this order, whose arguments were parsed.
       (define subcommand
         (find (lambda (name) (arguments-ref parsed name))
-              '(explain)))
+              '(validate explain)))
       (define (option name)
         (arguments-ref (arguments-ref parsed subcommand) name))
       ;; Discover the storage types once for the whole subcommand.
       (parameterize ((%storage-registry
                       (discover-storages (%partisan-storage-path))))
         (match subcommand
+          ('validate
+           (run-validate (option 'layout) #:output output))
           ('explain
            (run-explain (option 'layout)
                         #:all? (option 'all)

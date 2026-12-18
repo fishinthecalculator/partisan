@@ -106,6 +106,7 @@ EXTRA_DIST = README.md \
              tests/helpers/types/gpt.scm \
              tests/helpers/types/swap.scm \
              tests/data/layout-vps.scm \
+             tests/data/layout-vps-broken.scm \
              tests/fixtures/partisan/types/test-partition.scm \
              tests/fixtures/partisan/types/test-disk.scm \
              tests/fixtures/partisan/types/test-renamed.scm \

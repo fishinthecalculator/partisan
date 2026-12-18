@@ -124,7 +124,10 @@
               (directory
                "types"
                ((scheme-file "gpt") (scheme-file "swap")))))
-            (directory "data" ((scheme-file "layout-vps")))
+            (directory
+             "data"
+             ((scheme-file "layout-vps")
+              (scheme-file "layout-vps-broken")))
             (directory
              "fixtures"
              ((directory
