@@ -34,6 +34,19 @@
               #:recursive? #t
               #:select? vcs-file?))
 
+;; guile-quickcheck with test-case shrinking, which the property tests
+;; need to report small counterexamples.
+(define-public guile-quickcheck/shrinking
+  (package
+    (inherit guile-quickcheck)
+    (version (string-append (package-version guile-quickcheck)
+                            "-shrinking"))
+    (source
+     (origin
+       (inherit (package-source guile-quickcheck))
+       (patches
+        (list (local-file "../patches/guile-quickcheck-shrinking.patch")))))))
+
 ;; GNU Parted with the GPT name field cleared before each rename.
 (define-public parted/partisan
   (package
@@ -120,6 +133,7 @@
            glibc
            #:locales (list "it_IT")
            #:name "partisan-test-utf8-locales")
+          guile-quickcheck/shrinking
           pkg-config
           texinfo))
    (inputs (list bash-minimal util-linux guile-3.0-latest))

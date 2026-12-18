@@ -31,6 +31,9 @@ dnl Hall auto-generated guile-module dependencies
 GUILE_MODULE_REQUIRED([parted])
 GUILE_MODULE_REQUIRED([arguments])
 GUILE_MODULE_REQUIRED([json])
+# The property tests need the shrinking patch in
+# .guix/patches/guile-quickcheck-shrinking.patch.
+GUILE_MODULE_REQUIRED_EXPORT([(quickcheck rng)], [make-rng-tape])
 
 dnl Installation directories for .scm and .go files.
 guilemoduledir="${datarootdir}/guile/site/$GUILE_EFFECTIVE_VERSION"

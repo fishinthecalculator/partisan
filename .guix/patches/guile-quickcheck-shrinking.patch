@@ -1,0 +1,356 @@
+Shrink failing test cases.
+
+Record every integer the generators draw as a choice on a tape that
+stands in for the RNG state, and shrink a failing test case by editing
+and replaying its choices, as the Hypothesis reducer does:
+
+  David R. MacIver and Alastair F. Donaldson, "Test-Case Reduction via
+  Test-Case Generation: Insights from the Hypothesis Reducer", ECOOP 2020,
+  <https://doi.org/10.4230/LIPIcs.ECOOP.2020.13>.
+
+Generators that draw from an RNG state behave as before, so seeds keep
+reproducing the same test cases.  'quickcheck' and 'quickcheck-results'
+report the shrunk failure.  The new 'shrink-limit' setting caps how
+many times a failing test runs while shrinking.  The new
+'with-quickcheck-configuration' changes the configuration only for the
+extent of its body.
+
+diff --git a/quickcheck.scm b/quickcheck.scm
+index 6bce2dc..5648c76 100644
+--- a/quickcheck.scm
++++ b/quickcheck.scm
+@@ -30,16 +30,20 @@
+   #:use-module (quickcheck rng)
+   #:use-module (quickcheck result)
+   #:export (configure-quickcheck
++            with-quickcheck-configuration
+             quickcheck-results
+             quickcheck))
+ 
+ (define-immutable-record-type <quickcheck-config>
+-  (make-quickcheck-config seed stop? give-up? size)
++  (make-quickcheck-config seed stop? give-up? size shrink-limit)
+   quickcheck-config?
+   (seed quickcheck-config-seed set-quickcheck-config-seed)
+   (stop? quickcheck-config-stop? set-quickcheck-config-stop?)
+   (give-up? quickcheck-config-give-up? set-quickcheck-config-give-up?)
+-  (size quickcheck-config-size set-quickcheck-config-size))
++  (size quickcheck-config-size set-quickcheck-config-size)
++  ;; How many times a failing test case may be rerun while shrinking it.
++  (shrink-limit quickcheck-config-shrink-limit
++                set-quickcheck-config-shrink-limit))
+ 
+ (define %quickcheck-config
+   (make-parameter
+@@ -52,12 +56,13 @@
+        ((= 0 success-count) (>= discard-count 10))
+        (else (>= (/ discard-count success-count) 10))))
+     (lambda (test-number)
+-      test-number))))
++      test-number)
++    1000)))
+ 
+ (define-syntax %configure
+-  (syntax-rules (seed stop? give-up? size)
++  (syntax-rules (seed stop? give-up? size shrink-limit)
+     ((_ xform)
+-     (%quickcheck-config xform))
++     xform)
+     ((_ xform (seed value) rest ...)
+      (%configure (set-quickcheck-config-seed xform value) rest ...))
+     ((_ xform (stop? value) rest ...)
+@@ -65,10 +70,20 @@
+     ((_ xform (give-up? value) rest ...)
+      (%configure (set-quickcheck-config-give-up? xform value) rest ...))
+     ((_ xform (size value) rest ...)
+-     (%configure (set-quickcheck-config-size xform value) rest ...))))
++     (%configure (set-quickcheck-config-size xform value) rest ...))
++    ((_ xform (shrink-limit value) rest ...)
++     (%configure (set-quickcheck-config-shrink-limit xform value) rest ...))))
+ 
+ (define-syntax-rule (configure-quickcheck settings ...)
+-  (%configure (%quickcheck-config) settings ...))
++  (%quickcheck-config (%configure (%quickcheck-config) settings ...)))
++
++(define-syntax-rule (with-quickcheck-configuration (settings ...)
++                      body body* ...)
++  "Evaluate @var{body} with the current configuration changed by
++@var{settings}, leaving it unchanged afterwards."
++  (parameterize ((%quickcheck-config
++                  (%configure (%quickcheck-config) settings ...)))
++    body body* ...))
+ 
+ (define (unique-stamps stamps)
+   (define (cons-when-new x xs)
+@@ -81,8 +96,112 @@
+         stamps
+         (unique-stamps new-stamps)))
+ 
++
++;;; Shrinking
++;;;
++;;; A failing test case is shrunk by editing the choices its generators
++;;; drew from a choice tape (see (quickcheck rng)) and replaying them.
++;;; An edit is kept when the test still fails and the choices it drew
++;;; are smaller in shortlex order: fewer, or as many but
++;;; lexicographically smaller.  The order is well-founded, so shrinking
++;;; ends.  The passes follow the Hypothesis reducer described in David
++;;; R. MacIver and Alastair F. Donaldson, "Test-Case Reduction via
++;;; Test-Case Generation: Insights from the Hypothesis Reducer", ECOOP
++;;; 2020, <https://doi.org/10.4230/LIPIcs.ECOOP.2020.13>.
++
++(define (choices<? a b)
++  "Return true when choice list @var{a} is smaller than @var{b} in
++shortlex order."
++  (let ((length-a (length a))
++        (length-b (length b)))
++    (or (< length-a length-b)
++        (and (= length-a length-b)
++             (let loop ((a a) (b b))
++               (and (pair? a)
++                    (or (< (car a) (car b))
++                        (and (= (car a) (car b))
++                             (loop (cdr a) (cdr b))))))))))
++
++(define (replay test size choices)
++  "Run @var{test} at @var{size}, replaying @var{choices}.  Return its
++result and the choices it drew, or @code{#f} and the empty list when it
++raised an exception."
++  (catch #t
++    (lambda ()
++      (receive (res tape)
++          (generate (testable->generator test) size
++                    (make-rng-tape #:choices choices))
++        (values res (rng-tape-choices tape))))
++    (lambda _
++      (values #f '()))))
++
++(define (shrink-candidates choices)
++  "Return the edits of @var{choices} the shrinker tries, roughly from
++the largest simplification to the smallest: deleting runs of choices,
++zeroing runs of choices, and lowering single choices."
++  (let* ((vec (list->vector choices))
++         (len (vector-length vec)))
++    (define (run-starts k)
++      (iota (max 0 (1+ (- len k)))))
++    (define (delete-run i k)
++      (append (take choices i) (drop choices (+ i k))))
++    (define (zero-run i k)
++      (append (take choices i)
++              (make-list k 0)
++              (drop choices (+ i k))))
++    (define (all-zero? i k)
++      (every zero? (take (drop choices i) k)))
++    (define (lower i value)
++      (append (take choices i) (list value) (drop choices (1+ i))))
++    (append
++     (append-map (lambda (k)
++                   (map (cut delete-run <> k) (run-starts k)))
++                 '(8 4 2 1))
++     (append-map (lambda (k)
++                   (filter-map (lambda (i)
++                                 (and (not (all-zero? i k))
++                                      (zero-run i k)))
++                               (run-starts k)))
++                 '(8 4 2))
++     (append-map (lambda (i)
++                   (map (cut lower i <>)
++                        (lowerings (vector-ref vec i))))
++                 (iota len)))))
++
++(define (lowerings value)
++  "Return the smaller choices the shrinker tries in place of
++@var{value}, a choice: zero, then values reached by subtracting even
++amounts, largest first, then @code{(1- value)}.  Subtracting an even
++amount keeps the sign of the integer the choice maps to (see
++@code{choice->integer} in (quickcheck rng)), so these steps search for
++the smallest failing integer on the same side of zero."
++  (define (even-steps)
++    (let loop ((step 2) (steps '()))
++      (if (> step value)
++          steps
++          (loop (* 2 step) (cons (- value step) steps)))))
++  (if (zero? value)
++      '()
++      (delete-duplicates
++       (cons 0 (append (even-steps) (list (1- value)))))))
++
++(define (shrink-failure test size choices res limit)
++  "Shrink the failing result @var{res} of @var{test} at @var{size},
++whose generators drew @var{choices}, rerunning @var{test} at most
++@var{limit} times.  Return the smallest failing result found and the
++number of successful shrinks."
++  (let loop ((best choices) (best-res res) (budget limit) (shrinks 0))
++    (let try ((candidates (shrink-candidates best)) (budget budget))
++      (if (or (null? candidates) (<= budget 0))
++          (values best-res shrinks)
++          (receive (res* drawn) (replay test size (car candidates))
++            (if (and res* (result-failure? res*) (choices<? drawn best))
++                (loop drawn res* (1- budget) (1+ shrinks))
++                (try (cdr candidates) (1- budget))))))))
++
+ (define (check-results config test)
+-  (match-let ((($ <quickcheck-config> seed stop? give-up? size) config))
++  (match-let ((($ <quickcheck-config> seed stop? give-up? size shrink-limit)
++               config))
+     (let loop ((test-number 0)
+                (success-count 0)
+                (discard-count 0)
+@@ -94,8 +213,10 @@
+        ((give-up? success-count discard-count)
+         (values success-count stamps #f))
+        (else
+-        (receive (res rng*)
+-            (generate (testable->generator test) (size test-number) rng)
++        (receive (res tape)
++            (generate (testable->generator test) (size test-number)
++                      (make-rng-tape #:source rng))
++          (define rng* (rng-tape-source tape))
+           (match res
+             ((? result-success?) (loop (1+ test-number)
+                                        (1+ success-count)
+@@ -108,7 +229,11 @@
+                                        (1+ discard-count)
+                                        stamps
+                                        rng*))
+-            ((? result-failure?) (values success-count stamps res)))))))))
++            ((? result-failure?)
++             (receive (res* shrinks)
++                 (shrink-failure test (size test-number)
++                                 (rng-tape-choices tape) res shrink-limit)
++               (values success-count stamps res*))))))))))
+ 
+ (define (quickcheck-results test)
+   (check-results (%quickcheck-config) test))
+diff --git a/quickcheck/rng.scm b/quickcheck/rng.scm
+index 68e77e5..20adeea 100644
+--- a/quickcheck/rng.scm
++++ b/quickcheck/rng.scm
+@@ -27,7 +27,11 @@
+   #:export (make-rng-state
+             rng-substream
+             rng-next
+-            rng-integer))
++            rng-integer
++            make-rng-tape
++            rng-tape?
++            rng-tape-source
++            rng-tape-choices))
+ 
+ ;;; Commentary:
+ ;;;
+@@ -98,6 +102,19 @@
+   (s1 rng-state-s1)
+   (s2 rng-state-s2))
+ 
++;; A choice tape, which stands in for an RNG state.  See "Choice tapes"
++;; below.
++(define-record-type <rng-tape>
++  (%make-rng-tape source pending recorded)
++  rng-tape?
++  ;; The RNG state drawing choices once PENDING is exhausted, or #f to
++  ;; draw zeros instead.
++  (source rng-tape-source)
++  ;; The choices left to replay.
++  (pending rng-tape-pending)
++  ;; The choices drawn so far, most recent first.
++  (recorded rng-tape-recorded))
++
+ (define m1 4294967087)
+ (define m2 4294944443)
+ 
+@@ -141,9 +158,15 @@ integer less than 4294967087."
+ 
+ (define (rng-substream rngs k)
+   "Get the RNG state for the @var{k}th substream starting from the
+-initial state of @var{rngs}."
++initial state of @var{rngs}.  For a choice tape, draw from the
++substream of its source and keep replaying and recording choices."
+   (define step (* (expt 2 127) (modulo k (expt 2 64))))
+-  (advance-rng-state (start->rng-state (rng-state-start rngs)) step))
++  (if (rng-tape? rngs)
++      (match-let ((($ <rng-tape> source pending recorded) rngs))
++        (%make-rng-tape (and source (rng-substream source k))
++                        pending
++                        recorded))
++      (advance-rng-state (start->rng-state (rng-state-start rngs)) step)))
+ 
+ (define (rng-next rngs)
+   "Get the current value and next state of @var{rngs} (returned as two
+@@ -180,8 +203,72 @@ well as its next state."
+               (loop (1+ i) rngs*)))))))
+ 
+ (define (rng-integer rngs min max)
+-  "Get an integer and the next state of @var{rngs}.  The integer will
+-be no smaller than @var{min} and no larger than @var{max}."
++  "Get an integer and the next state of @var{rngs}, an RNG state or a
++choice tape.  The integer will be no smaller than @var{min} and no
++larger than @var{max}."
+   (let ((size (1+ (- max min))))
+-    (receive (val rngs*) (%rng-integer rngs size)
+-      (values (+ val min) rngs*))))
++    (if (rng-tape? rngs)
++        (receive (choice tape) (rng-tape-draw rngs size)
++          (values (choice->integer choice min max) tape))
++        (receive (val rngs*) (%rng-integer rngs size)
++          (values (+ val min) rngs*)))))
++
++
++;;; Choice tapes
++;;;
++;;; A choice tape stands in for an RNG state.  It records each integer
++;;; drawn through it as a choice: a nonnegative integer below the size
++;;; of the requested range, where smaller means simpler.  Replaying an
++;;; edited list of choices regenerates a test case that is valid by
++;;; construction, which is how failing test cases are shrunk.  This is
++;;; the internal test-case reduction of Hypothesis, described in David
++;;; R. MacIver and Alastair F. Donaldson, "Test-Case Reduction via
++;;; Test-Case Generation: Insights from the Hypothesis Reducer", ECOOP
++;;; 2020, <https://doi.org/10.4230/LIPIcs.ECOOP.2020.13>.
++
++(define* (make-rng-tape #:key (source #f) (choices '()))
++  "Make a choice tape that replays @var{choices}, then draws from
++@var{source}, an RNG state, or draws zeros when @var{source} is
++@code{#f}."
++  (%make-rng-tape source choices '()))
++
++(define (rng-tape-choices tape)
++  "Get the choices drawn from @var{tape}, in order."
++  (reverse (rng-tape-recorded tape)))
++
++(define (rng-tape-draw tape size)
++  "Get a choice less than @var{size} from @var{tape}, as well as the
++next tape.  A replayed choice too large for @var{size} wraps around."
++  (match-let ((($ <rng-tape> source pending recorded) tape))
++    (define (record choice source* pending*)
++      (values choice
++              (%make-rng-tape source* pending* (cons choice recorded))))
++    (cond
++     ((pair? pending)
++      (record (modulo (car pending) size) source (cdr pending)))
++     (source
++      (receive (choice source*) (%rng-integer source size)
++        (record choice source* '())))
++     (else
++      (record 0 #f '())))))
++
++(define (choice->integer choice lower upper)
++  "Map @var{choice}, a nonnegative integer less than the size of the
++range from @var{lower} to @var{upper}, to an integer of that range.
++Choice 0 maps to the integer of the range closest to zero, and larger
++choices move away from zero, alternating sides while both have room:
++0, 1, -1, 2, -2, and so on."
++  (cond
++   ((> lower 0) (+ lower choice))
++   ((< upper 0) (- upper choice))
++   (else
++    (let* ((above upper)
++           (below (- lower))
++           (both (min above below)))
++      (cond
++       ((<= choice (* 2 both))
++        (if (odd? choice)
++            (/ (1+ choice) 2)
++            (- (/ choice 2))))
++       ((> above below) (- choice below))
++       (else (- above choice)))))))
