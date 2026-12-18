@@ -34,6 +34,11 @@ for example because it does not exist."
   "Return FIELD, a column of @file{/proc/mounts} or @file{/proc/swaps},
 with its octal escapes such as @code{\\040} replaced by the characters
 they stand for."
+  ;; The kernel escapes space, tab, newline and backslash in the paths of
+  ;; these files as a backslash and three octal digits: fstab(5) from
+  ;; util-linux 2.42.2, and swap_show in mm/swapfile.c, which calls
+  ;; seq_file_path with " \t\n\\":
+  ;;   <https://github.com/torvalds/linux/blob/v6.12/mm/swapfile.c>
   (define (octal-digit? char)
     (and (char<=? #\0 char) (char<=? char #\7)))
   (define (unescape chars)

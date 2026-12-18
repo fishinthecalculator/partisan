@@ -89,27 +89,53 @@
   (dry-run? runtime-dry-run?
             (default #f))
 
-  ;; Whether the current run is authorized to perform destructive operations.
-  ;; The frontend sets this to #t only after explicit consent by the user
-  ;; (or the user supplied --yes for unattended runs). Filesystem type specific
-  ;; procedures must consult it before issuing destructive commands.
+  ;; Procedure reading a file of the machine the runtime acts on, such as
+  ;; /proc/mounts.
+  ;;   Signature: (path) -> string-or-#f
+  ;;
+  ;; Returns #f when PATH can't be read.  Probes go through it instead of
+  ;; the host's file system, so tests and simulations stay hermetic.
   (read-file runtime-read-file
              (default read-file))
 
-  ;; Whether the current run must re-apply destructive operations even when
-  ;; the device already matches the layout.
+  ;; Procedure reading the partition table of a disk.
+  ;;   Signature: (device) -> table-observation
   (read-partition-table runtime-read-partition-table
                         (default read-partition-table))
 
+  ;; Procedure writing table edits to a disk in one commit.
+  ;;   Signature: (device edits) -> unspecified
+  ;;
+  ;; EDITS is a list of the table edits documented in (partisan parted).
   (commit-partition-table runtime-commit-partition-table
                           (default local-commit-partition-table))
 
+  ;; Procedure following the symbolic links of a file name of the machine
+  ;; the runtime acts on.
+  ;;   Signature: (path) -> path
+  ;;
+  ;; Layouts name devices by stable links such as /dev/disk/by-id/..., while
+  ;; /proc/mounts and /proc/swaps list kernel names such as /dev/sda1.
+  ;; Returns PATH itself when it can't be resolved.
   (resolve-path runtime-resolve-path
                 (default resolve-path))
 
+  ;; Procedure telling whether the process may read a device of the
+  ;; machine the runtime acts on.
+  ;;   Signature: (path) -> boolean
+  ;;
+  ;; The local runtime asks access(2).  The default says yes, so mock and
+  ;; simulated devices, which exist nowhere, read.
   (readable? runtime-readable?
              (default (const #t)))
 
+  ;; Procedure calling a thunk where the mounts it makes stay invisible to
+  ;; the rest of the machine.
+  ;;   Signature: (thunk) -> value
+  ;;
+  ;; Returns what THUNK returns.  The local runtime calls THUNK in a child
+  ;; process with a private mount namespace, so THUNK's value must be
+  ;; readable data such as a symbol.  The default calls THUNK directly.
   (isolate runtime-isolate
            (default (lambda (thunk) (thunk)))))
 
@@ -124,7 +150,7 @@
 ;; three values: EXIT, STDOUT, STDERR.
 (define (local-capture . command)
   ;; Drain buffered Scheme output before spawning so the child does not inherit
-  ;; and replay it onto the captured pipes.
+  ;; and replay it onto the captured streams.
   (force-output (current-output-port))
   (force-output (current-error-port))
 
@@ -135,16 +161,16 @@
   (define stderr-port
     (mkstemp (string-append (or (getenv "TMPDIR") "/tmp")
                             "/partisan-stderr-XXXXXX")))
+  ;; The open port keeps the file alive; nothing is left behind on exit.
   (delete-file (port-filename stderr-port))
 
   (define pid
     (spawn (first command) command
            #:output stdout-output-port
            #:error stderr-port))
-  ;; Close the write ends in this process and release them.
+  ;; Close the write end in this process, so the read sees end of file
+  ;; when the child exits.
   (close-port stdout-output-port)
-  ;; Suspendable ports return EAGAIN only if the file descriptor is non
-  ;; blocking, otherwise they block the whole OS thread.
 
   ;; Decode child output as UTF-8, not with the locale's encoding.
   (set-port-encoding! stdout-input-port "UTF-8")
@@ -154,12 +180,16 @@
   (close-port stdout-input-port)
   (define status (cdr (waitpid pid)))
 
+  ;; The child shared the file offset of STDERR-PORT; read from the start.
   (seek stderr-port 0 SEEK_SET)
   (define stderr (get-string-all stderr-port))
   (close-port stderr-port)
 
   (values (status:exit-val status) stdout stderr))
 
+;; Number of times 'local-reread-partition-table' asks the kernel to
+;; reread a partition table before giving up: the kernel refuses while
+;; udev still holds the device open after the commit.
 (define %reread-attempts 16)
 
 (define (local-reread-partition-table device)
@@ -174,6 +204,10 @@
 (define (local-commit-partition-table device edits)
   (commit-partition-table! device edits local-reread-partition-table))
 
+;; Linux constants from <sched.h> and <sys/mount.h>, documented in
+;; unshare(2) and mount(2):
+;;   <https://man7.org/linux/man-pages/man2/unshare.2.html>
+;;   <https://man7.org/linux/man-pages/man2/mount.2.html>
 (define %clone-newns #x00020000)
 (define %ms-rec #x4000)
 (define %ms-private #x40000)
@@ -190,11 +224,17 @@
                             #:arg-types (list '* '* '* unsigned-long '*)
                             #:return-errno? #t))
 
+;; Raise &isolation-failed unless STATUS, returned by the system call
+;; NAME along with ERRNO, is zero.
 (define (check-system-call name status errno)
   (unless (zero? status)
     (raise-exception
      (isolation-error (format #f "~a: ~a" name (strerror errno))))))
 
+;; Give the calling process its own mount namespace, then make every mount
+;; in it private, so that mounts made from now on don't propagate back to
+;; the namespace it came from.  This is what 'unshare --mount' does by
+;; default, see unshare(1) from util-linux 2.42.2.
 (define (unshare-mount-namespace)
   (receive (status errno) (unshare %clone-newns)
     (check-system-call "unshare" status errno))
@@ -216,6 +256,9 @@
       " "))
     (_ (format #f "~s" exception))))
 
+;; In the child forked by 'local-isolate': call THUNK in a private mount
+;; namespace, write its value or the error to PORT, and exit without
+;; running anything of the parent's dynamic extent.
 (define (run-isolated-child thunk port)
   (with-exception-handler
       (lambda (exception) (primitive-_exit 1))
@@ -233,6 +276,8 @@
       (primitive-_exit 0))
     #:unwind? #t))
 
+;; In the parent: read the reply of the child PID from PORT, reap the
+;; child, and return the value it sent or raise its error.
 (define (collect-isolated-reply pid port)
   (set-port-encoding! port "UTF-8")
   (define reply (read port))
@@ -247,7 +292,13 @@
 without a reply" (or (status:exit-val status)
                      (status:term-sig status))))))))
 
+;; Call THUNK in a child process with a private mount namespace, as
+;; systemd-repart does with FORK_NEW_MOUNTNS|FORK_MOUNTNS_SLAVE before
+;; mounting the file systems it populates (src/partition/repart.c, systemd
+;; v257).  unshare(2) can't give a thread of a multithreaded process its
+;; own mount namespace, hence the fork.
 (define (local-isolate thunk)
+  ;; Drain buffered output so the child doesn't print it a second time.
   (force-output (current-output-port))
   (force-output (current-error-port))
   (define channel (pipe))

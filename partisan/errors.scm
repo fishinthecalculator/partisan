@@ -47,6 +47,8 @@ naming FIELD-NAME.  EXCEPTION already carries its message and origin."
   (make-exception exception
                   (make-exception-with-field-name field-name)))
 
+;;; DEVICE is the file name of a device or file the process may not read.
+
 (define-exception-type &unreadable-device &partisan-error
   make-unreadable-device unreadable-device?
   (device unreadable-device-device))

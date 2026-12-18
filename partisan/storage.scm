@@ -90,7 +90,8 @@
 
   ;; External commands this content type expects on $PATH, declared per
   ;; action.  An alist keyed by action symbol, each value is a list of
-  ;; command strings.
+  ;; command strings, or a procedure taking the record and returning one,
+  ;; for commands that depend on what the record declares.
   (tools storage-tools
          (default '()))
 
@@ -192,6 +193,8 @@ list when no entry matches."
 
 (define %partisan-storage-path-pattern "partisan/types")
 
+;; A directory may appear twice on '%load-path', for example when
+;; pre-inst-env adds a build directory that is also the source directory.
 (define %partisan-storage-path
   (make-parameter
    (delete-duplicates
@@ -203,6 +206,10 @@ list when no entry matches."
 
 (define (module-source-file module)
   (module-filename (resolve-module (module-name module))))
+
+;;;
+;;; Invariants.
+;;;
 
 (define-record-type* <invariant> invariant
   make-invariant invariant?
@@ -220,12 +227,18 @@ procedure."
             (name 'variable)
             (procedure body)))))))
 
+;;;
+;;; Registry.
+;;;
+
 (define-record-type* <storage-registry> storage-registry
   make-storage-registry storage-registry?
   (path                 storage-registry-path)
   (storages             storage-registry-storages)
+  ;; vhash from record type descriptor to storage.
   (table                storage-registry-table)
   (invariants           storage-registry-invariants)
+  ;; ((MODULE-NAME SELECTOR ...) ...), see 'layout-sandbox-bindings'.
   (constructor-bindings storage-registry-constructor-bindings))
 
 (define (storage-modules path)

@@ -47,14 +47,8 @@
   (test-eq "name field is the selector symbol"
     'disk (storage-selector disk-storage))
 
-  (test-equal "create records no exec calls on a mock runtime"
-    '()
-    (receive (state) (mock-state)
-      (define rt (mock-runtime state))
-      (define d (disk (name "d") (device "/dev/sda")
-                      (content %valid-content)))
-      ((storage-actions-ref disk-storage 'create) d rt)
-      (mock-state-replay state)))
+  (test-assert "a disk plans nothing"
+    (not (storage-specs-ref disk-storage 'plan)))
 
   (test-equal "mount records no exec calls on a mock runtime"
     '()

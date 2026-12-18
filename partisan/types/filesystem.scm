@@ -62,10 +62,6 @@
 ;;;
 ;;; <filesystem>: a formatted filesystem on a backing device.
 ;;;
-;; Return a compound exception for @code{create} invoked on a runtime
-;; that is not authorised for destructive operations.
-;; Return a compound exception for a @command{mktemp -d} that failed
-;; while preparing the scratch mount of DEVICE.
 
 (define-exception-type &root-mountpoint-violation &partisan-error
   make-root-mountpoint-violation root-mountpoint-violation?
@@ -230,8 +226,8 @@ compare equal across notations."
     (filter (lambda (character) (not (eqv? character #\-)))
             (string->list uuid)))))
 
-;; Return #t when SELF's device already carries the declared format and,
-;; if pinned, the declared UUID.
+;; Return #t when FIELDS, what blkid reports for SELF's device, show
+;; the declared format and, if pinned, the declared UUID.
 (define (filesystem-fields-match? self fields)
   (define declared-uuid (filesystem-uuid self))
   (define (field name) (assoc-ref fields name))
@@ -267,7 +263,8 @@ compare equal across notations."
 
 ;; Borrowed in shape from gnu/build/file-systems.scm's mount-list
 ;; reader and (gnu build linux-modules). Split lines on whitespace,
-;; pick the second column as the mountpoint, ignore comment lines.
+;; pick the second column as the mountpoint, ignore comment lines.  The
+;; kernel escapes whitespace in it, see 'unescape-procfs-field'.
 (define* (procfs-mounted-at? mountpoint #:optional (path "/proc/mounts")
                              (read read-file))
   "Return @code{#t} when something is mounted at MOUNTPOINT according to
@@ -398,9 +395,6 @@ PATH, a @file{/proc/mounts} file read with READ."
                         (list "blkid" "cmp" "lsblk" "wipefs"
                               (filesystem-mkfs-program self)
                               "mktemp" "mount" "umount" "rmdir")))
-   ;; create runs the mkfs variant plus blkid, then provisions swapfiles.
-   ;; mount runs mount/mkdir (the /proc/mounts idempotency probe reads the
-   ;; file natively).
                 (cons 'mount '("mount" "mkdir"))
                 (cons 'unmount '("umount"))))
    ;; The walker sorts the mount walk by this path's depth so "/"

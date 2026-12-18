@@ -36,6 +36,7 @@
 ;;; <partition-spec> values that libparted understands.
 ;;;
 
+;; The logical sector sizes a GPT may be written for, in bytes.
 (define %gpt-sector-size
   (field-type
    (name '(enumeration 512 4096))
@@ -158,9 +159,11 @@ boundaries"
 ;; Partition-start alignment in sectors: 2048 * 512 B = 1 MiB, the modern
 ;; default parted, sgdisk and util-linux align partitions to.
 (define %alignment-sectors 2048)
-;; Sectors the backup GPT reserves at the disk's end: a 1-sector header
-;; plus 32 entry sectors (128 entries * 128 B ÷ 512 B), offset by one so
-;; a total sector count maps to the last usable LBA (33 + 1 = 34).
+;; Bytes of the partition entry array: 128 entries of 128 bytes, the
+;; GPT_DEFAULT_PARTITION_ENTRY_ARRAY_SIZE of libparted/labels/gpt.c:290 in
+;; parted 3.7, also the minimum the UEFI specification requires.  The
+;; backup GPT is this array followed by a one-sector header, at the end
+;; of the medium.
 (define %gpt-entry-array-bytes 16384)
 ;; First LBA a partition may start at: the 1-MiB (2048 sector) alignment
 ;; boundary, clear of the protective MBR and primary GPT at LBA 0–33.
@@ -179,6 +182,9 @@ boundaries"
 ;; describes.  PARTITION is the size-based partition that needed it,
 ;; reported if SELF has no size.
 (define (medium-last-usable-sector self partition sector-size)
+  ;; In logical sectors of SECTOR-SIZE bytes, the last usable LBA is the
+  ;; last one minus the backup header and entry array, as libparted and
+  ;; libfdisk compute it.  It is returned in 512-byte sectors.
   (define size (gpt-size self))
   (when (unset? size)
     (raise-exception (medium-size-required-error partition)))
@@ -215,6 +221,9 @@ boundaries"
       (raise-exception
        (layout-exceeds-medium-error partition placed-end last-usable)))
     (cons placed-start placed-end))
+  ;; A 'remaining partition after the medium is full, a size of zero or
+  ;; an end before the start would give libparted an empty or inverted
+  ;; range.
   (define (non-empty geometry)
     (match geometry
       ((first . last)
@@ -244,6 +253,8 @@ boundaries"
     (partition-filesystem-type-name partition))
    (flags (partition-flags partition))))
 
+;; Raise unless SPEC starts and ends on a logical sector of SECTOR-SIZE
+;; bytes.
 (define (assert-sector-aligned! spec sector-size)
   (define factor (quotient sector-size %sector-size))
   (unless (and (zero? (modulo (partition-spec-start-sector spec) factor))
@@ -251,13 +262,16 @@ boundaries"
                               factor)))
     (raise-exception (partition-sector-misaligned-error spec sector-size))))
 
+;; Return the sector size SELF declares, or 512 bytes when it declares
+;; none.
 (define (declared-sector-size self)
   (match (gpt-sector-size self)
     ((? unset?) %sector-size)
     (sector-size sector-size)))
 
 ;; Return the 'partition-spec' records for SELF's partitions, in order,
-;; resolved to concrete sectors.
+;; resolved to concrete sectors on a medium with SECTOR-SIZE-byte logical
+;; sectors.
 (define (place-partitions self sector-size)
   (define (place partitions cursor specs)
     (match partitions
@@ -295,7 +309,7 @@ end on those sectors."
    (partitions (place-partitions self (declared-sector-size self)))))
 
 ;;;
-;;; Actions.
+;;; Planning.
 ;;;
 
 (define (partition-slot-error number free-slot)
@@ -307,8 +321,8 @@ numbers a new partition with the lowest free slot"
             number free-slot))
    (make-exception-with-origin 'partisan)))
 
-;; Return the @code{block-device} lsblk reports for DEVICE, or
-;; @code{#f} when the probe fails or reports nothing.
+;; Return the device of the content of PARTITION, or #f when it has no
+;; content or its content names no device.
 (define (partition-content-device partition)
   (define content (partition-content partition))
   (define (device-of content)
@@ -334,6 +348,8 @@ numbers a new partition with the lowest free slot"
         (sort added <))
   #t)
 
+;; Return CONTEXT knowing the partitions of SELF, the ones in FRESH, a list
+;; of numbers, made from scratch and renamed last.
 (define (gpt-context self context fresh)
   (define device (gpt-device self))
   (fold (lambda (partition context)
@@ -354,12 +370,13 @@ numbers a new partition with the lowest free slot"
         context
         (gpt-partitions self)))
 
-;; Order two partition tuples by their partition number.
+;; The severity of a table edit's kind: a step is as severe as its most
+;; severe edit.
 (define (kind-rank kind)
   (match kind ('update 0) ('create 1) ('destroy 2)))
 
-;; Return #t when TABLE's disk already carries a GPT whose partitions
-;; match TABLE's in number, PARTLABEL and sector range.
+;; Return the step committing KINDS-AND-EDITS, a list of (KIND . EDIT), to
+;; the table of SELF, or no step when there are none.
 (define (table-steps self runtime kinds-and-edits)
   (define device (gpt-device self))
   (define edits (map cdr kinds-and-edits))
@@ -387,8 +404,8 @@ numbers a new partition with the lowest free slot"
                           ((runtime-commit-partition-table runtime)
                            device edits))))))))
 
-;; Translate SELF into a @code{gpt-table} record and commit it to the device
-;; through RUNTIME.
+;; Return the steps writing a new GPT on SELF's disk, as KIND, and the
+;; context after them.
 (define (new-table-plan self declared context runtime kind)
   (define numbers (map partition-spec-number declared))
   (assert-reachable-slots! numbers '())
@@ -502,4 +519,7 @@ numbers a new partition with the lowest free slot"
    (actions (list (storage-action 'mount gpt-noop)
                   (storage-action 'unmount gpt-noop)))
    (specs (list (storage-spec 'plan gpt-plan)))
+   ;; Plans read the table with libparted and probe the disk with blkid,
+   ;; cmp and lsblk.  Committing to a block device asks the kernel to
+   ;; reread it with blockdev, and the final renames sync first.
    (tools '((apply . ("blkid" "cmp" "lsblk" "blockdev" "sync"))))))

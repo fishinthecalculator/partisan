@@ -47,6 +47,8 @@
             (module-name module)))
    (make-exception-with-origin 'partisan)))
 
+;; Raised when evaluating a layout file fails for a reason other than a
+;; partisan error, such as a misspelled constructor or field name.
 (define-exception-type &layout-evaluation-failed &partisan-error
   make-layout-evaluation-failed layout-evaluation-failed?
   (file layout-evaluation-failed-file))
@@ -165,8 +167,6 @@ constructors without importing any module" file line form))
                         bindings))))
        all-pure-bindings))
 
-;; Return (MODULE-NAME CONSTRUCTOR ...) import specs, one per module, for
-;; the constructor of every '<storage>' on '%partisan-storage-path'.
 (define (layout-sandbox-bindings)
   "Return the bindings layout files can use: @code{layout} and the
 constructor of each discovered @code{(partisan types …)} type."

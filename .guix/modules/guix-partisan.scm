@@ -34,6 +34,7 @@
               #:recursive? #t
               #:select? vcs-file?))
 
+;; GNU Parted with the GPT name field cleared before each rename.
 (define-public parted/partisan
   (package
     (inherit parted)
@@ -52,6 +53,7 @@
     (inputs (modify-inputs (package-inputs guile-parted)
               (replace "parted" parted/partisan)))))
 
+;; The Guile libraries partisan uses.
 (define %guile-dependencies
   (list guile-arguments
         guile-json-4

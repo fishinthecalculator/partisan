@@ -64,9 +64,8 @@ generates a random one."
 ;;; Actions.
 ;;;
 
-;; Return @code{#t} when SELF's device already carries a swap signature
-;; and, when @code{uuid} is set, the declared UUID.  When the device is
-;; unformatted or there is a mismatch return @code{#f}.
+;; Return #t when FIELDS, what blkid reports for SELF's device, show a
+;; swap area with, if pinned, the declared UUID.
 (define (swap-fields-match? self fields)
   (define declared-uuid (swap-uuid self))
   (define (field name) (assoc-ref fields name))
@@ -76,8 +75,7 @@ generates a random one."
                 (string=? (canonical-uuid (field "UUID"))
                           (canonical-uuid declared-uuid))))))
 
-;; Run 'mkswap' on SELF's device, skipping it with a warning when it is
-;; already the declared swap area, unless forced.
+;; Return the steps making SELF's swap area and the context after them.
 (define (swap-plan self context runtime)
   (define uuid (swap-uuid self))
   (plan-content context runtime

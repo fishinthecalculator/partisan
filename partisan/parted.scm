@@ -305,27 +305,25 @@ needed by BIOS firmware that boots via the protective MBR."
 free-space, metadata and protected slots."
   (filter data-partition? (disk-partitions disk)))
 
-;; Probe DEVICE-PATH, return its <device> record, raising &parted-error
-;; when libparted refuses to open it.
-;; Create a fresh GPT label on DEVICE and return the resulting <disk>
-;; record.  Raises &parted-mklabel-failed when disk-new-fresh returns #f.
-;; Return #t when PATH is a block device.
-;; Ask the kernel to reread DEVICE-PATH's partition table, retrying up to
-;; '%rereadpt-attempts' times.  Loop devices are not polled.
+;; Make libparted report failures through return values instead of
+;; asking questions, and refresh its device list.
 (define (init-parted!)
   (probe-all-devices!)
   (exception-set-handler
    (lambda (_exception) EXCEPTION-OPTION-UNHANDLED)))
 
-;; Open DEVICE-PATH, create a fresh GPT label on it, and return the
-;; resulting (device . disk) pair.
+;; Raise &unreadable-device when DEVICE-PATH exists but the process may
+;; not read it.  libparted would fail to open it and say only that it
+;; can't, after its device-mapper probe printed errors about
+;; /dev/mapper/control: check before 'init-parted!'.
 (define (assert-device-readable device-path)
   (when (and (file-exists? device-path)
              (not (access? device-path R_OK)))
     (raise-exception (unreadable-device-error device-path))))
 
-;; Run a mkpart-op against DISK and return the resulting <partition>
-;; record.
+;; Return the libparted <device> of DEVICE-PATH, raising &parted-error
+;; when libparted can't open it.  guile-parted 0.0.7 dereferences the
+;; NULL libparted returns for a missing file instead of returning #f.
 (define (open-device device-path)
   (define device
     (and (file-exists? device-path)
@@ -378,6 +376,22 @@ image, with libparted and return a @code{<table-observation>}."
        (label label)
        (sector-size medium-sector-size))))
 
+;;;
+;;; Table edits: the changes one commit makes to a partition table.
+;;;
+;;;   (label)                 write a new, empty GPT label
+;;;   (delete NUMBER)         remove partition NUMBER
+;;;   (add PARTITION-SPEC)    add a partition with its pending name, see
+;;;                           'pending-partition-name', and set its system
+;;;                           and its flags
+;;;   (set-name NUMBER NAME)  rename partition NUMBER
+;;;   (set-flag NUMBER FLAG)  set FLAG on partition NUMBER
+;;;   (set-pmbr-boot ON?)     set or clear the protective MBR boot flag
+;;;
+;;; Their text form reuses the commands of parted(8), as listed by
+;;; 'parted --help' in GNU parted 3.7.
+;;;
+
 (define (table-edit->string edit)
   "Return EDIT, a table edit, as text naming the equivalent parted(8)
 command."
@@ -402,6 +416,7 @@ command."
 to DEVICE: what dry runs record and plans print."
   (cons* "libparted" "commit" device (map table-edit->string edits)))
 
+;; Return the data partition of DISK numbered NUMBER, or raise.
 (define (partition-numbered disk number)
   (or (find (lambda (partition) (= number (partition-number partition)))
             (data-partitions disk))
@@ -470,9 +485,6 @@ sectors of the device"
   (match edits
     ((('label) . _)
      (or (disk-new-fresh device (disk-type-get "gpt"))
-  ;; Walk the partition operations.
-          ;; Syncing a committed file device would abort inside
-          ;; libparted.
          (raise-exception
           (parted-error
            (format #f "libparted refused to create a GPT label on ~a"
@@ -485,9 +497,8 @@ sectors of the device"
          (format #f "~a holds no GPT to edit" device-path))))
      disk)))
 
-;;;
-;;; The commit API
-;;;
+;; Return #t when PATH is a block device, #f when it is anything else or
+;; does not exist.
 (define (block-device-path? path)
   (match (stat path #f)
     (#f #f)
@@ -517,6 +528,11 @@ sees the new table."
                     (('label) *unspecified*)
                     (_ (apply-table-edit! disk edit))))
                 edits)
+      ;; No device-sync after the commit: ped_disk_commit closes the
+      ;; device, and ped_device_sync asserts that it is open, aborting the
+      ;; process.  Closing already flushes: linux_close flushes the cache
+      ;; of a dirty device and calls fsync before close, see
+      ;; libparted/disk.c and libparted/arch/linux.c in GNU parted 3.7.
       (unless (disk-commit disk)
         (raise-exception
          (parted-error
