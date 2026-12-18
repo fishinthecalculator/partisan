@@ -118,6 +118,8 @@ EXTRA_DIST = README.md \
              tests/fixtures/discovery/types/unbound.scm \
              tests/fixtures/discovery/types/sub/dale-cooper.scm \
              partisan/tests/log-writes.scm \
+             etc/fuzz/read-table.scm \
+             etc/fuzz/afl-read-table.scm \
              pre-inst-env.in \
              guix.scm \
              .guix-channel \
@@ -138,18 +140,28 @@ clean-go:
 	-$(RM) $(GOBJECTS)
 .PHONY: clean-go
 
-# Release-time tests, which take hours: long property campaigns.  'check'
-# does not depend on them, so the package build never runs them.
+# Release-time tests, which take hours: long property campaigns and an
+# AFL++ campaign.  'check' does not depend on them, so the package build
+# never runs them.
 SLOW_PROPERTY_TESTS = tests/simulation.scm
 SLOW_PROPERTY_CASES = 2000
 
-check-slow: check-slow-properties
+# The AFL++ campaign lives in AFL_OUTPUT, so the next run resumes it.
+AFL_SECONDS = 14400
+AFL_OUTPUT = afl-read-table
+
+check-slow: check-slow-properties check-slow-afl
 
 check-slow-properties:
 	PARTISAN_TESTS=$(SLOW_PROPERTY_CASES) \
 	  $(MAKE) $(AM_MAKEFLAGS) check TESTS="$(SLOW_PROPERTY_TESTS)"
 
-.PHONY: check-slow check-slow-properties
+check-slow-afl: $(GOBJECTS)
+	$(top_builddir)/pre-inst-env $(GUILE) --no-auto-compile -s \
+	  $(abs_top_srcdir)/etc/fuzz/afl-read-table.scm \
+	  $(AFL_OUTPUT) $(AFL_SECONDS)
+
+.PHONY: check-slow check-slow-properties check-slow-afl
 
 CLEANFILES =					\
   $(BUILT_SOURCES)				\

@@ -23,7 +23,7 @@
             choose-layout-source))
 
 ;;;
-;;; Guile-QuickCheck generators of layout sources: the s-expressions a
+;;; guile-quickcheck generators of layout sources: the s-expressions a
 ;;; layout file holds.  Properties load them through 'load-layout', the
 ;;; path user input takes.
 ;;;

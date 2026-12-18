@@ -149,6 +149,11 @@
           (directory
            "partisan"
            ((directory "tests" ((scheme-file "log-writes")))))
+          (directory
+           "etc"
+           ((directory "fuzz"
+                       ((scheme-file "read-table")
+                        (scheme-file "afl-read-table")))))
           (in-file "pre-inst-env")
           (scheme-file "guix")
           (text-file ".guix-channel")

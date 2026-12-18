@@ -35,18 +35,28 @@ sed -i 's|^AM_SCM_LOG_DRIVER_FLAGS = --brief=yes$|AM_SCM_LOG_DRIVER_FLAGS = --br
 # Fix Makefile.am: add the release-time tests after the clean-go target.
 SLOW_TARGETS=$(cat <<'EOF'
 
-# Release-time tests, which take hours: long property campaigns.  'check'
-# does not depend on them, so the package build never runs them.
+# Release-time tests, which take hours: long property campaigns and an
+# AFL++ campaign.  'check' does not depend on them, so the package build
+# never runs them.
 SLOW_PROPERTY_TESTS = tests/simulation.scm
 SLOW_PROPERTY_CASES = 2000
 
-check-slow: check-slow-properties
+# The AFL++ campaign lives in AFL_OUTPUT, so the next run resumes it.
+AFL_SECONDS = 14400
+AFL_OUTPUT = afl-read-table
+
+check-slow: check-slow-properties check-slow-afl
 
 check-slow-properties:
 	PARTISAN_TESTS=$(SLOW_PROPERTY_CASES) \
 	  $(MAKE) $(AM_MAKEFLAGS) check TESTS="$(SLOW_PROPERTY_TESTS)"
 
-.PHONY: check-slow check-slow-properties
+check-slow-afl: $(GOBJECTS)
+	$(top_builddir)/pre-inst-env $(GUILE) --no-auto-compile -s \
+	  $(abs_top_srcdir)/etc/fuzz/afl-read-table.scm \
+	  $(AFL_OUTPUT) $(AFL_SECONDS)
+
+.PHONY: check-slow check-slow-properties check-slow-afl
 EOF
 )
 export SLOW_TARGETS
