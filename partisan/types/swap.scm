@@ -5,14 +5,16 @@
   #:use-module (partisan errors)
   #:use-module (partisan introspection)
   #:use-module (partisan log)
+  #:use-module (partisan plan)
   #:use-module (partisan runtime)
   #:use-module (partisan schema)
   #:use-module (partisan schema fields)
   #:use-module (partisan schema summary)
   #:use-module (partisan storage)
-  #:use-module ((partisan utils) #:select (read-file))
+  #:use-module ((partisan utils)
+                #:select (read-file unescape-procfs-field))
   #:use-module ((partisan tools util-linux)
-                #:select (blkid-fields mkswap! swapon! swapoff!))
+                #:select (mkswap! swapon! swapoff!))
   #:use-module ((partisan types filesystem)
                 #:select (%uuid-string canonical-uuid))
   #:use-module (ice-9 exceptions)
@@ -30,25 +32,7 @@
 
             procfs-swap-active?
 
-            swap-storage
-
-            &destructive-mkswap-refused
-            make-destructive-mkswap-refused
-            destructive-mkswap-refused?
-            destructive-mkswap-refused-device))
-
-(define-exception-type &destructive-mkswap-refused &partisan-error
-  make-destructive-mkswap-refused destructive-mkswap-refused?
-  (device destructive-mkswap-refused-device))
-
-(define (destructive-mkswap-error device)
-  (make-exception
-   (make-destructive-mkswap-refused device)
-   (make-exception-with-message
-    (format #f "refusing to mkswap ~a: \
-runtime not authorised for destructive operations"
-            device))
-   (make-exception-with-origin 'partisan)))
+            swap-storage))
 
 (define-schema <swap> swap
   make-swap swap?
@@ -83,12 +67,10 @@ generates a random one."
 ;; Return @code{#t} when SELF's device already carries a swap signature
 ;; and, when @code{uuid} is set, the declared UUID.  When the device is
 ;; unformatted or there is a mismatch return @code{#f}.
-(define (swap-matches? self runtime)
-  (define fields (blkid-fields runtime (swap-device self)))
+(define (swap-fields-match? self fields)
   (define declared-uuid (swap-uuid self))
   (define (field name) (assoc-ref fields name))
-  (and fields
-       (equal? (field "TYPE") "swap")
+  (and (equal? (field "TYPE") "swap")
        (or (unset? declared-uuid)
            (and (field "UUID")
                 (string=? (canonical-uuid (field "UUID"))
@@ -96,32 +78,30 @@ generates a random one."
 
 ;; Run 'mkswap' on SELF's device, skipping it with a warning when it is
 ;; already the declared swap area, unless forced.
-(define (swap-create self runtime)
-  (define device (swap-device self))
+(define (swap-plan self context runtime)
   (define uuid (swap-uuid self))
-  (unless (runtime-destroy? runtime)
-    (raise-exception (destructive-mkswap-error device)))
-  (if (and (not (runtime-dry-run? runtime)) ;so plan can keep working
-           (not (runtime-force? runtime))
-           (swap-matches? self runtime))
-      (begin
-        (warn "skipping mkswap on ~a: already a swap area as declared"
-              device)
-        *unspecified*)
-      (mkswap! runtime device #:uuid (if (unset? uuid) #f uuid))))
+  (plan-content context runtime
+                #:device (swap-device self)
+                #:what "swap"
+                #:matches? (lambda (fields) (swap-fields-match? self fields))
+                #:make (lambda (runtime)
+                         (mkswap! runtime (swap-device self)
+                                  #:uuid (if (unset? uuid) #f uuid)))))
 
-(define* (procfs-swap-active? device #:optional (path "/proc/swaps"))
+(define* (procfs-swap-active? device #:optional (path "/proc/swaps")
+                              (read read-file) (resolve identity))
   "Return @code{#t} when DEVICE is an active swap area according to PATH,
-a @file{/proc/swaps} file."
-  (define text (read-file path))
+a @file{/proc/swaps} file read with READ.  RESOLVE follows the symbolic
+links of a file name: the kernel lists swap areas by their kernel names,
+such as @file{/dev/sda3}, while layouts may name them by links, such as
+@file{/dev/disk/by-id/ata-DISK-part3}."
+  (define text (read path))
+  (define resolved (resolve device))
   (define (source-column? column)
-    (and (positive? (string-length column))
-         (eqv? (string-ref column 0) #\/)
-         (string=? column device)))
+    (and (string-prefix? "/" column)
+         (string=? (resolve (unescape-procfs-field column)) resolved)))
   (define (lists-device? line)
-    (match (filter (lambda (column)
-                     (not (string-null? column)))
-                   (string-split line #\space))
+    (match (string-tokenize line char-set:graphic)
       (((? source-column?) . _) #t)
       (_ #f)))
   (and text
@@ -133,7 +113,9 @@ a @file{/proc/swaps} file."
   (define device (swap-device self))
   (define priority (swap-priority self))
   (define discard (swap-discard-policy self))
-  (if (procfs-swap-active? device)
+  (if (procfs-swap-active? device "/proc/swaps"
+                           (runtime-read-file runtime)
+                           (runtime-resolve-path runtime))
       *unspecified*
       (swapon! runtime device
                #:priority (if (unset? priority) #f priority)
@@ -161,10 +143,10 @@ a @file{/proc/swaps} file."
 (define swap-storage
   (storage
    (schema swap-schema)
-   (actions (list (storage-action 'create swap-create)
-                  (storage-action 'mount swap-mount)
+   (actions (list (storage-action 'mount swap-mount)
                   (storage-action 'unmount swap-unmount)))
-   (specs (list (storage-spec 'introspect swap-introspect)))
-   (tools (list (cons 'create '("mkswap" "blkid"))
+   (specs (list (storage-spec 'introspect swap-introspect)
+                (storage-spec 'plan swap-plan)))
+   (tools (list (cons 'apply '("blkid" "cmp" "lsblk" "wipefs" "mkswap"))
                 (cons 'mount '("swapon"))
                 (cons 'unmount '("swapoff"))))))

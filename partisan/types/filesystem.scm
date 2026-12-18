@@ -5,13 +5,15 @@
   #:use-module (partisan errors)
   #:use-module (partisan introspection)
   #:use-module (partisan log)
+  #:use-module (partisan plan)
   #:use-module (partisan runtime)
   #:use-module (partisan schema)
   #:use-module (partisan schema fields)
   #:use-module (partisan schema summary)
   #:use-module (partisan topology)
   #:use-module (partisan storage)
-  #:use-module ((partisan utils) #:select (read-file))
+  #:use-module ((partisan utils)
+                #:select (read-file unescape-procfs-field))
   #:use-module (partisan tools coreutils)
   #:use-module (partisan tools util-linux)
   #:use-module (partisan tools e2fsprogs)
@@ -21,6 +23,7 @@
   #:use-module (ice-9 exceptions)
   #:use-module (ice-9 format)
   #:use-module (ice-9 match)
+  #:use-module (ice-9 receive)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-14)
   #:export (filesystem
@@ -45,19 +48,8 @@
             prepend-root-mount
             procfs-mounted-at?
             procfs-subvolume-path
-            scratch-directory
 
             filesystem-storage
-
-            &destructive-format-refused
-            make-destructive-format-refused
-            destructive-format-refused?
-            destructive-format-refused-device
-
-            &temporary-directory-creation-failed
-            make-temporary-directory-creation-failed
-            temporary-directory-creation-failed?
-            temporary-directory-creation-failed-device
 
             &root-mountpoint-violation
             make-root-mountpoint-violation
@@ -70,38 +62,10 @@
 ;;;
 ;;; <filesystem>: a formatted filesystem on a backing device.
 ;;;
-
-(define-exception-type &destructive-format-refused &partisan-error
-  make-destructive-format-refused destructive-format-refused?
-  (device destructive-format-refused-device))
-
 ;; Return a compound exception for @code{create} invoked on a runtime
 ;; that is not authorised for destructive operations.
-(define (destructive-format-error device)
-  (make-exception
-   (make-destructive-format-refused device)
-   (make-exception-with-message
-    (format #f "refusing to format ~a: \
-runtime not authorised for destructive operations"
-            device))
-   (make-exception-with-origin 'partisan)))
-
-(define-exception-type &temporary-directory-creation-failed
-  &partisan-error
-  make-temporary-directory-creation-failed
-  temporary-directory-creation-failed?
-  (device temporary-directory-creation-failed-device))
-
 ;; Return a compound exception for a @command{mktemp -d} that failed
 ;; while preparing the scratch mount of DEVICE.
-(define (temporary-directory-creation-error device)
-  (make-exception
-   (make-temporary-directory-creation-failed device)
-   (make-exception-with-message
-    (format #f "mktemp -d failed while preparing the scratch mount \
-of ~a"
-            device))
-   (make-exception-with-origin 'partisan)))
 
 (define-exception-type &root-mountpoint-violation &partisan-error
   make-root-mountpoint-violation root-mountpoint-violation?
@@ -238,18 +202,25 @@ requires @code{format} to be @code{btrfs}."
         (summary-text '(mountpoint)
                       (if (unset? mountpoint) "" mountpoint))))
 
+(define %mkfs-variants
+  `((ext4  "mkfs.ext4"  ,mkfs-ext4!)
+    (xfs   "mkfs.xfs"   ,mkfs-xfs!)
+    (btrfs "mkfs.btrfs" ,mkfs-btrfs!)
+    (vfat  "mkfs.vfat"  ,mkfs-vfat!)))
+
+(define (filesystem-mkfs-program self)
+  (match (assq-ref %mkfs-variants (filesystem-format self))
+    ((program _) program)))
+
 ;; Format SELF's device with the mkfs runner for its 'format', as the Guix
 ;; installer dispatches in gnu/installer/parted.scm.
 (define (dispatch-mkfs! self runtime)
-  (define device (filesystem-device self))
   (define declared-uuid (filesystem-uuid self))
-  (define uuid (if (unset? declared-uuid) #f declared-uuid))
-  (define options (filesystem-mkfs-options self))
-  (match (filesystem-format self)
-    ('ext4  (mkfs-ext4!  runtime device #:uuid uuid #:options options))
-    ('xfs   (mkfs-xfs!   runtime device #:uuid uuid #:options options))
-    ('btrfs (mkfs-btrfs! runtime device #:uuid uuid #:options options))
-    ('vfat  (mkfs-vfat!  runtime device #:uuid uuid #:options options))))
+  (match (assq-ref %mkfs-variants (filesystem-format self))
+    ((_ make-filesystem!)
+     (make-filesystem! runtime (filesystem-device self)
+                       #:uuid (if (unset? declared-uuid) #f declared-uuid)
+                       #:options (filesystem-mkfs-options self)))))
 
 (define (canonical-uuid uuid)
   "Return UUID in lower case without dashes, so UUIDs and FAT volume IDs
@@ -261,70 +232,55 @@ compare equal across notations."
 
 ;; Return #t when SELF's device already carries the declared format and,
 ;; if pinned, the declared UUID.
-(define (filesystem-matches? self runtime)
-  (define fields (blkid-fields runtime (filesystem-device self)))
+(define (filesystem-fields-match? self fields)
   (define declared-uuid (filesystem-uuid self))
   (define (field name) (assoc-ref fields name))
-  (and fields
-       (equal? (field "TYPE")
+  (and (equal? (field "TYPE")
                (symbol->string (filesystem-format self)))
        (or (unset? declared-uuid)
            (and (field "UUID")
                 (string=? (canonical-uuid (field "UUID"))
                           (canonical-uuid declared-uuid))))))
 
-(define %dry-run-scratch-directory "/tmp/partisan-scratch")
+(define (plan-swapfiles self steps context runtime)
+  (define (plan-children children steps context)
+    (match children
+      (() (values steps context))
+      ((child . rest)
+       (match (storage-specs-ref (find-storage-for-record child)
+                                 'plan-in-filesystem)
+         (#f (plan-children rest steps context))
+         (plan
+          (receive (child-steps context*) (plan child self context runtime)
+            (plan-children rest (append steps child-steps) context*)))))))
+  (plan-children (filesystem-swapfiles self) steps context))
 
-(define (scratch-directory runtime device)
-  "Return a fresh directory to mount DEVICE at through RUNTIME, or a
-placeholder on dry runs.  Raise @code{&temporary-directory-creation-failed}
-when @command{mktemp} fails."
-  (if (runtime-dry-run? runtime)
-      %dry-run-scratch-directory
-      (or (make-temporary-directory! runtime)
-          (raise-exception (temporary-directory-creation-error device)))))
-
-(define (provision-swapfiles self runtime)
-  (define device (filesystem-device self))
-  (define mountpoint (filesystem-mountpoint self))
-  (define scratch (scratch-directory runtime device))
-  (define (on-scratch file)
-    (prepend-root-mount scratch (rebase-mountpoint file mountpoint)))
-  (mount! runtime device scratch
-          #:type (symbol->string (filesystem-format self)))
-  (for-each (lambda (child)
-              (match (storage-specs-ref (find-storage-for-record child)
-                                        'provision)
-                (#f *unspecified*)
-                (provision (provision child runtime on-scratch))))
-            (filesystem-swapfiles self))
-  (umount! runtime scratch))
-
-(define (filesystem-create self runtime)
-  (define device (filesystem-device self))
-  (unless (runtime-destroy? runtime)
-    (raise-exception (destructive-format-error device)))
-  (if (and (not (runtime-dry-run? runtime))
-           (not (runtime-force? runtime))
-           (filesystem-matches? self runtime))
-      (warn "skipping format of ~a: already formatted ~a as declared"
-            device (filesystem-format self))
-      (dispatch-mkfs! self runtime))
-  (unless (null? (filesystem-swapfiles self))
-    (provision-swapfiles self runtime)))
+(define (filesystem-plan self context runtime)
+  (receive (steps context*)
+      (plan-content context runtime
+                    #:device (filesystem-device self)
+                    #:what (symbol->string (filesystem-format self))
+                    #:matches? (lambda (fields)
+                                 (filesystem-fields-match? self fields))
+                    #:make (lambda (runtime) (dispatch-mkfs! self runtime)))
+    (plan-swapfiles self steps context* runtime)))
 
 ;; Borrowed in shape from gnu/build/file-systems.scm's mount-list
 ;; reader and (gnu build linux-modules). Split lines on whitespace,
 ;; pick the second column as the mountpoint, ignore comment lines.
-(define* (procfs-mounted-at? mountpoint #:optional (path "/proc/mounts"))
+(define* (procfs-mounted-at? mountpoint #:optional (path "/proc/mounts")
+                             (read read-file))
   "Return @code{#t} when something is mounted at MOUNTPOINT according to
-PATH, a @file{/proc/mounts} file."
-  (define text (read-file path))
+PATH, a @file{/proc/mounts} file read with READ."
+  (define text (read path))
   (define (mounted-line? line)
     (match (filter (lambda (column)
                      (not (string-null? column)))
                    (string-split line #\space))
-      ((_ (? (lambda (column) (string=? column mountpoint))) . _) #t)
+      ((_ (? (lambda (column)
+               (string=? (unescape-procfs-field column) mountpoint)))
+          . _)
+       #t)
       (_ #f)))
   (and text
        (any mounted-line? (string-split text #\newline))))
@@ -333,13 +289,15 @@ PATH, a @file{/proc/mounts} file."
 ;; or #f.  The kernel reports every btrfs mount with a 'subvol=' option,
 ;; the top level as 'subvol=/'.
 (define* (procfs-mount-options-at mountpoint #:optional
-                                  (path "/proc/mounts"))
-  (define text (read-file path))
+                                  (path "/proc/mounts")
+                                  (read read-file))
+  (define text (read path))
   (define (line-options line)
     (match (filter (lambda (column)
                      (not (string-null? column)))
                    (string-split line #\space))
-      ((_ (? (lambda (column) (string=? column mountpoint)))
+      ((_ (? (lambda (column)
+               (string=? (unescape-procfs-field column) mountpoint)))
           _ options . _)
        (string-split options #\,))
       (_ #f)))
@@ -347,10 +305,11 @@ PATH, a @file{/proc/mounts} file."
        (any line-options (string-split text #\newline))))
 
 (define* (procfs-subvolume-path mountpoint #:optional
-                                (path "/proc/mounts"))
+                                (path "/proc/mounts")
+                                (read read-file))
   "Return the btrfs subvolume mounted at MOUNTPOINT according to PATH, a
-@file{/proc/mounts} file, or @code{#f} if there is none."
-  (define options (procfs-mount-options-at mountpoint path))
+@file{/proc/mounts} file read with READ, or @code{#f} if there is none."
+  (define options (procfs-mount-options-at mountpoint path read))
   (define (option-subvolume option)
     (define value (substring option (string-length "subvol=")))
     (and (not (member value '("" "/")))
@@ -386,7 +345,8 @@ PATH, a @file{/proc/mounts} file."
   (define device (filesystem-device self))
   (define (attach)
     (define target (prepend-root-mount (runtime-root-mount runtime) declared))
-    (unless (procfs-mounted-at? target)
+    (unless (procfs-mounted-at? target "/proc/mounts"
+                                (runtime-read-file runtime))
       (when (filesystem-create-mountpoint? self)
         (make-directory*! runtime target))
       (mount! runtime device target
@@ -410,7 +370,9 @@ PATH, a @file{/proc/mounts} file."
 (define (filesystem-introspect facts runtime)
   (define filesystem-type (block-device-facts-filesystem-type facts))
   (define mountpoint (find (lambda (mountpoint)
-                             (not (procfs-subvolume-path mountpoint)))
+                             (not (procfs-subvolume-path
+                                    mountpoint "/proc/mounts"
+                                    (runtime-read-file runtime))))
                            (block-device-facts-mountpoints facts)))
   (define rebased (and mountpoint
                        (rebase-mountpoint mountpoint
@@ -427,16 +389,18 @@ PATH, a @file{/proc/mounts} file."
 (define filesystem-storage
   (storage
    (schema filesystem-schema)
-   (actions (list (storage-action 'create filesystem-create)
-                  (storage-action 'mount filesystem-mount)
+   (actions (list (storage-action 'mount filesystem-mount)
                   (storage-action 'unmount filesystem-unmount)))
-   (specs (list (storage-spec 'introspect filesystem-introspect)))
+   (specs (list (storage-spec 'introspect filesystem-introspect)
+                (storage-spec 'plan filesystem-plan)))
+   (tools (list (cons 'apply
+                      (lambda (self)
+                        (list "blkid" "cmp" "lsblk" "wipefs"
+                              (filesystem-mkfs-program self)
+                              "mktemp" "mount" "umount" "rmdir")))
    ;; create runs the mkfs variant plus blkid, then provisions swapfiles.
    ;; mount runs mount/mkdir (the /proc/mounts idempotency probe reads the
    ;; file natively).
-   (tools (list (cons 'create '("mkfs.ext4" "mkfs.xfs" "mkfs.btrfs" "mkfs.vfat"
-                                "blkid" "mktemp" "mount" "umount" "mkdir"
-                                "fallocate" "chmod" "mkswap"))
                 (cons 'mount '("mount" "mkdir"))
                 (cons 'unmount '("umount"))))
    ;; The walker sorts the mount walk by this path's depth so "/"

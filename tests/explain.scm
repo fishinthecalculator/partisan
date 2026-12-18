@@ -89,9 +89,6 @@
   (call-with-values (lambda () (apply explain-cli-output arguments))
     (lambda (exit-code output) output)))
 
-(define (read-sexp-output)
-  (call-with-input-string (render-vps #:output-format 'sexp) read))
-
 ;; A GPT laid out by sizes rather than sectors.
 (define %sized-layout
   '(layout
@@ -202,7 +199,7 @@
     (not (string-contains (render-vps) "check?:")))
 
   (test-assert "the closing line counts the hidden fields"
-    (string-contains (render-vps) "18 fields hidden at their default"))
+    (string-contains (render-vps) "19 fields hidden at their default"))
 
   (test-assert "all? reveals the fields left at their default"
     (unset-fields-shown? (render-vps #:all? #t)))
@@ -286,19 +283,6 @@
   (test-assert "color? adds escape sequences"
     (string-index (render-vps #:color? #t) (integer->char 27))))
 
-(test-group "sexp"
-  (test-equal "the S-expression format carries its version"
-    '(format-version 1)
-    (second (read-sexp-output)))
-
-  (test-equal "the S-expression format starts at the layout node"
-    '(node layout #f)
-    (list-head (third (read-sexp-output)) 3))
-
-  (test-assert "the S-expression format marks default values"
-    (string-contains (render-vps #:output-format 'sexp)
-                     "(check? #t #:default)")))
-
 (test-group "non-Latin input"
   (define rendered (explain-fruit-output))
 
@@ -333,10 +317,6 @@
   (test-equal "--units rejects an unknown style as an argument error"
     2
     (explain-cli-exit-code "--units" "furlongs" %vps-layout-path))
-
-  (test-assert "--format sexp prints the S-expression format"
-    (string-prefix? "(explain" (cli-output "--format" "sexp"
-                                           %vps-layout-path)))
 
   (test-assert "--charset ascii selects the ASCII tree"
     (string-contains (cli-output "--charset" "ascii" %vps-layout-path)

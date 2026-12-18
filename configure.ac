@@ -30,7 +30,6 @@ fi
 dnl Hall auto-generated guile-module dependencies
 GUILE_MODULE_REQUIRED([parted])
 GUILE_MODULE_REQUIRED([arguments])
-GUILE_MODULE_REQUIRED([fibers])
 GUILE_MODULE_REQUIRED([json])
 
 dnl Installation directories for .scm and .go files.

@@ -1,0 +1,12 @@
+Clear the GPT partition name before writing a new one.
+
+--- a/libparted/labels/gpt.c
++++ b/libparted/labels/gpt.c
+@@ -1710,6 +1710,7 @@
+     goto err;
+   char *inbuff = gpt_part_data->translated_name;
+   char *outbuff = (char *)&gpt_part_data->name;
++  memset (gpt_part_data->name, 0, sizeof gpt_part_data->name);
+   size_t inbuffsize = strlen (inbuff) + 1;
+   size_t outbuffsize = 72;
+   if (iconv (conv, &inbuff, &inbuffsize, &outbuff, &outbuffsize) == -1)

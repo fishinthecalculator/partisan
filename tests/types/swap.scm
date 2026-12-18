@@ -2,6 +2,7 @@
 ;;; Copyright © 2026 Giacomo Leidi <therewasa@fishinthecalculator.me>
 
 (define-module (tests types swap)
+  #:use-module (partisan plan)
   #:use-module (partisan runtime)
   #:use-module (partisan schema)
   #:use-module (partisan schema fields)
@@ -12,8 +13,17 @@
   #:use-module ((tests helpers types swap)
                 #:select (build-swap))
   #:use-module (ice-9 exceptions)
+  #:use-module (ice-9 match)
   #:use-module (ice-9 receive)
+  #:use-module ((srfi srfi-1) #:select (append-map last))
   #:use-module (srfi srfi-64))
+
+(define (plan-swap self runtime)
+  (receive (steps context)
+      ((storage-specs-ref swap-storage 'plan) self (plan-context) runtime)
+    steps))
+
+(define (kinds steps) (map step-kind steps))
 
 (test-begin "types/swap")
 
@@ -41,23 +51,19 @@
   (test-eq "name field is the selector symbol"
     'swap (storage-selector swap-storage)))
 
-(test-group "create"
-  (test-equal "destroy? runtime emits mkswap on the device"
-    `(,(blkid-of "/dev/sda3") ("mkswap" "/dev/sda3"))
-    (receive (state) (mock-state)
-      ((storage-actions-ref swap-storage 'create)
-       (build-swap) (destroy-mock state))
-      (mock-state-replay state)))
+(test-group "plan"
+  (test-equal "a blank device is wiped and gets a swap area"
+    '((create) (("wipefs" "-a" "/dev/sda3") ("mkswap" "/dev/sda3")))
+    (receive (steps) (plan-swap (build-swap) (mock-runtime (mock-state)))
+      (list (kinds steps) (append-map step-commands steps))))
 
   (test-equal "uuid pins the swap signature with --uuid"
-    `(,(blkid-of "/dev/sda3")
-      ("mkswap" "--uuid" "12345678-1234-1234-1234-123456789abc"
-       "/dev/sda3"))
-    (receive (state) (mock-state)
-      ((storage-actions-ref swap-storage 'create)
-       (build-swap #:uuid "12345678-1234-1234-1234-123456789abc")
-       (destroy-mock state))
-      (mock-state-replay state)))
+    '("mkswap" "--uuid" "12345678-1234-1234-1234-123456789abc" "/dev/sda3")
+    (last (append-map step-commands
+                      (plan-swap
+                       (build-swap
+                        #:uuid "12345678-1234-1234-1234-123456789abc")
+                       (mock-runtime (mock-state))))))
 
   (test-assert "rejects a FAT volume identifier as a swap uuid"
     (guard (exn ((field-type-violation? exn) #t))
@@ -65,46 +71,26 @@
       #f))
 
   (test-equal "a non-Latin device reaches mkswap byte-exact"
-    `(,(blkid-of "/dev/disk/by-partlabel/みかん")
-      ("mkswap" "/dev/disk/by-partlabel/みかん")) ; Japanese, mandarin
+    '("mkswap" "/dev/disk/by-partlabel/みかん") ; Japanese, mandarin
+    (last (append-map step-commands
+                      (plan-swap
+                       (build-swap #:device "/dev/disk/by-partlabel/みかん")
+                       (mock-runtime (mock-state))))))
                                                 ; orange (mikan)
-    (receive (state) (mock-state)
-      ((storage-actions-ref swap-storage 'create)
-       (build-swap #:device "/dev/disk/by-partlabel/みかん")
-       (destroy-mock state))
-      (mock-state-replay state)))
 
-  (test-assert "non-destroy? runtime refuses create before probing"
-    (receive (state) (mock-state)
-      (guard (exn ((destructive-mkswap-refused? exn)
-                   (and (string=? "/dev/sda3"
-                                  (destructive-mkswap-refused-device exn))
-                        (null? (mock-state-replay state)))))
-        ((storage-actions-ref swap-storage 'create)
-         (build-swap) (mock-runtime state))
-        #f)))
+  (test-equal "a device already a swap area plans nothing"
+    '()
+    (plan-swap (build-swap)
+               (mock-runtime (mock-state)
+                             #:capture-returns
+                             (capture-yields "TYPE=swap\nUUID=abc\n"))))
 
-  (test-equal "idempotent: a device already a swap area skips mkswap"
-    `(,(blkid-of "/dev/sda3"))
-    (receive (state) (mock-state)
-      (parameterize ((current-warning-port (open-output-string)))
-        ((storage-actions-ref swap-storage 'create)
-         (build-swap)
-         (destroy-mock state
-                       #:capture-returns
-                       (capture-yields "DEVNAME=/dev/sda3\nTYPE=swap\n"))))
-      (mock-state-replay state)))
-
-  (test-assert "the idempotent skip generates a warning"
-    (receive (state) (mock-state)
-      (define warning (open-output-string))
-      (parameterize ((current-warning-port warning))
-        ((storage-actions-ref swap-storage 'create)
-         (build-swap)
-         (destroy-mock state
-                       #:capture-returns
-                       (capture-yields "DEVNAME=/dev/sda3\nTYPE=swap\n"))))
-      (string-contains (get-output-string warning) "skipping"))))
+  (test-equal "a file system is destroyed to make a swap area"
+    '(destroy)
+    (kinds (plan-swap (build-swap)
+                      (mock-runtime (mock-state)
+                                    #:capture-returns
+                                    (capture-yields "TYPE=ext4\n"))))))
 
 (test-group "mount"
   (test-equal "bare swapon"
@@ -161,7 +147,30 @@
 
   (test-assert "the heading line never counts as a match"
     (with-swaps-file "Filename Type Size Used Priority\n"
-      (lambda (path) (not (procfs-swap-active? "Filename" path))))))
+      (lambda (path) (not (procfs-swap-active? "Filename" path)))))
+
+  (define %kernel-swaps
+    "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority
+/dev/sda3                               partition\t1048572\t\t0\t\t-2
+/mnt/swap\\040file                       file\t\t1048572\t\t0\t\t-3
+")
+
+  (define (resolve-by-id path)
+    (match path
+      ("/dev/disk/by-id/ata-DISK-part3" "/dev/sda3")
+      (_ path)))
+
+  (test-assert "a device named by a link matches its kernel name"
+    (procfs-swap-active? "/dev/disk/by-id/ata-DISK-part3" "/proc/swaps"
+                         (const %kernel-swaps) resolve-by-id))
+
+  (test-assert "a link to another device does not match"
+    (not (procfs-swap-active? "/dev/disk/by-id/ata-DISK-part4" "/proc/swaps"
+                              (const %kernel-swaps) resolve-by-id)))
+
+  (test-assert "a swapfile whose name holds a space matches"
+    (procfs-swap-active? "/mnt/swap file" "/proc/swaps"
+                         (const %kernel-swaps))))
 
 (test-group "unmount"
   (test-equal "emits swapoff on the device"

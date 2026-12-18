@@ -5,13 +5,7 @@
   #:use-module (partisan errors)
   #:use-module (ice-9 exceptions)
   #:use-module (ice-9 format)
-  #:export (&destructive-subvolume-creation-refused
-            make-destructive-subvolume-creation-refused
-            destructive-subvolume-creation-refused?
-            destructive-subvolume-creation-refused-device
-            destructive-subvolume-creation-refused-path
-
-            &subvolumes-on-non-btrfs
+  #:export (&subvolumes-on-non-btrfs
             make-subvolumes-on-non-btrfs
             subvolumes-on-non-btrfs?
             subvolumes-on-non-btrfs-name
@@ -29,28 +23,16 @@
             subvolume-device-mismatch-subvolume-device
             subvolume-device-mismatch-filesystem-device
 
-            destructive-subvolume-creation-error
+            &subvolume-path-occupied
+            make-subvolume-path-occupied
+            subvolume-path-occupied?
+            subvolume-path-occupied-device
+            subvolume-path-occupied-path
+
             subvolumes-on-non-btrfs-error
             filesystem-non-subvolume-child-error
-            subvolume-device-mismatch-error))
-
-(define-exception-type &destructive-subvolume-creation-refused
-  &partisan-error
-  make-destructive-subvolume-creation-refused
-  destructive-subvolume-creation-refused?
-  (device destructive-subvolume-creation-refused-device)
-  (path   destructive-subvolume-creation-refused-path))
-
-(define (destructive-subvolume-creation-error device path)
-  "Return an exception refusing to create subvolume PATH on DEVICE without
-destructive operations allowed."
-  (make-exception
-   (make-destructive-subvolume-creation-refused device path)
-   (make-exception-with-message
-    (format #f "refusing to create btrfs subvolume ~a on ~a: \
-runtime not authorised for destructive operations"
-            path device))
-   (make-exception-with-origin 'partisan)))
+            subvolume-device-mismatch-error
+            subvolume-path-occupied-error))
 
 (define-exception-type &subvolumes-on-non-btrfs &partisan-error
   make-subvolumes-on-non-btrfs subvolumes-on-non-btrfs?
@@ -100,4 +82,21 @@ its filesystem is on FILESYSTEM-DEVICE."
     (format #f "subvolume ~a declares device ~a but its enclosing \
 filesystem lives on ~a"
             name subvolume-device filesystem-device))
+   (make-exception-with-origin 'partisan)))
+
+(define-exception-type &subvolume-path-occupied &partisan-error
+  make-subvolume-path-occupied subvolume-path-occupied?
+  (device subvolume-path-occupied-device)
+  (path   subvolume-path-occupied-path))
+
+(define (subvolume-path-occupied-error device path)
+  "Return an exception for PATH, where a subvolume is declared on the btrfs
+file system of DEVICE, holding a file or directory that is not a
+subvolume."
+  (make-exception
+   (make-subvolume-path-occupied device path)
+   (make-exception-with-message
+    (format #f "the btrfs file system on ~a holds a file or directory at ~a \
+that is not a subvolume: move it away, then plan again"
+            device path))
    (make-exception-with-origin 'partisan)))

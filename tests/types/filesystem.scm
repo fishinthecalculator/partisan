@@ -2,6 +2,9 @@
 ;;; Copyright © 2026 Giacomo Leidi <therewasa@fishinthecalculator.me>
 
 (define-module (tests types filesystem)
+  #:use-module ((partisan errors)
+                #:select (unreadable-device? unreadable-device-device))
+  #:use-module (partisan plan)
   #:use-module (partisan runtime)
   #:use-module (partisan schema)
   #:use-module (partisan schema fields)
@@ -10,7 +13,9 @@
   #:use-module ((tests helpers runtime)
                 #:select (capture-yields destroy-mock blkid-of))
   #:use-module (ice-9 exceptions)
+  #:use-module (ice-9 match)
   #:use-module (ice-9 receive)
+  #:use-module ((srfi srfi-1) #:select (append-map last remove))
   #:use-module (srfi srfi-64))
 
 (define (build-filesystem . extras)
@@ -29,6 +34,21 @@
                  (uuid uuid)
                  (mkfs-options mkfs-options)))
    extras))
+
+(define* (plan-filesystem self runtime #:optional (context (plan-context)))
+  (receive (steps context)
+      ((storage-specs-ref filesystem-storage 'plan) self context runtime)
+    steps))
+
+(define (kinds steps) (map step-kind steps))
+
+(define (lsblk? command) (string=? "lsblk" (car command)))
+
+(define (commands-on-blank self)
+  (append-map step-commands (plan-filesystem self (mock-runtime (mock-state)))))
+
+(define (probed-runtime fields)
+  (mock-runtime (mock-state) #:capture-returns (capture-yields fields)))
 
 (test-begin "types/filesystem")
 
@@ -83,127 +103,113 @@
   (test-eq "name field is the selector symbol"
     'filesystem (storage-selector filesystem-storage)))
 
-(test-group "create"
-  (test-equal "ext4 emits a mkfs.ext4 argv"
-    `(,(blkid-of "/dev/sda2") ("mkfs.ext4" "-F" "/dev/sda2"))
+(test-group "plan"
+  (test-equal "a blank device is wiped and formatted"
+    '((create)
+      ((("wipefs" "-a" "/dev/sda2") ("mkfs.ext4" "-F" "/dev/sda2")))
+      (("blkid" "-p" "-o" "export" "/dev/sda2")
+       ("cmp" "-s" "-n" "1048576" "/dev/sda2" "/dev/zero")))
     (receive (state) (mock-state)
-      ((storage-actions-ref filesystem-storage 'create)
-       (build-filesystem #:format 'ext4)
-       (destroy-mock state #:root-mount "/"))
-      (mock-state-replay state)))
+      (define steps (plan-filesystem (build-filesystem) (mock-runtime state)))
+      (list (kinds steps) (map step-commands steps)
+            (remove lsblk? (mock-state-replay state)))))
 
-  (test-equal "vfat emits a mkfs.vfat -F 32 argv"
-    `(,(blkid-of "/dev/sda1") ("mkfs.vfat" "-F" "32" "/dev/sda1"))
-    (receive (state) (mock-state)
-      ((storage-actions-ref filesystem-storage 'create)
-       (build-filesystem #:format 'vfat #:device "/dev/sda1")
-       (destroy-mock state #:root-mount "/"))
-      (mock-state-replay state)))
+  (test-equal "vfat is formatted with mkfs.vfat -F 32"
+    '(("wipefs" "-a" "/dev/sda1") ("mkfs.vfat" "-F" "32" "/dev/sda1"))
+    (commands-on-blank (build-filesystem #:format 'vfat
+                                         #:device "/dev/sda1")))
 
   (test-equal "uuid pins the ext4 identity with -U"
-    `(,(blkid-of "/dev/sda2")
-      ("mkfs.ext4" "-F" "-U" "12345678-1234-1234-1234-123456789abc"
-       "/dev/sda2"))
-    (receive (state) (mock-state)
-      ((storage-actions-ref filesystem-storage 'create)
-       (build-filesystem
-        #:uuid "12345678-1234-1234-1234-123456789abc")
-       (destroy-mock state #:root-mount "/"))
-      (mock-state-replay state)))
+    '("mkfs.ext4" "-F" "-U" "12345678-1234-1234-1234-123456789abc"
+      "/dev/sda2")
+    (last (commands-on-blank
+           (build-filesystem
+            #:uuid "12345678-1234-1234-1234-123456789abc"))))
 
   (test-equal "uuid pins the vfat volume identifier with -i"
-    `(,(blkid-of "/dev/sda1")
-      ("mkfs.vfat" "-F" "32" "-i" "1234ABCD" "/dev/sda1"))
-    (receive (state) (mock-state)
-      ((storage-actions-ref filesystem-storage 'create)
-       (build-filesystem #:format 'vfat #:device "/dev/sda1"
-                         #:uuid "1234ABCD")
-       (destroy-mock state #:root-mount "/"))
-      (mock-state-replay state)))
+    '("mkfs.vfat" "-F" "32" "-i" "1234ABCD" "/dev/sda1")
+    (last (commands-on-blank
+           (build-filesystem #:format 'vfat #:device "/dev/sda1"
+                             #:uuid "1234ABCD"))))
 
   (test-equal "mkfs-options are appended verbatim before the device"
-    `(,(blkid-of "/dev/sda2")
-      ("mkfs.ext4" "-F" "-E" "hash_seed=99999999-8888-7777-6666-555555555555"
-       "/dev/sda2"))
-    (receive (state) (mock-state)
-      ((storage-actions-ref filesystem-storage 'create)
-       (build-filesystem
-        #:mkfs-options
-        '("-E" "hash_seed=99999999-8888-7777-6666-555555555555"))
-       (destroy-mock state #:root-mount "/"))
-      (mock-state-replay state)))
+    '("mkfs.ext4" "-F" "-E" "hash_seed=99999999-8888-7777-6666-555555555555"
+      "/dev/sda2")
+    (last (commands-on-blank
+           (build-filesystem
+            #:mkfs-options
+            '("-E" "hash_seed=99999999-8888-7777-6666-555555555555")))))
 
   (test-equal "a non-Latin device and label reach mkfs byte-exact"
-    `(,(blkid-of "/dev/disk/by-partlabel/تفاح")
-      ("mkfs.ext4" "-F" "-L" "ვაშლი"     ; Georgian, apple (vashli)
-       "/dev/disk/by-partlabel/تفاح"))   ; Arabic, apple (tuffah)
-    (receive (state) (mock-state)
-      ((storage-actions-ref filesystem-storage 'create)
-       (build-filesystem #:device "/dev/disk/by-partlabel/تفاح"
-                         #:mkfs-options '("-L" "ვაშლი"))
-       (destroy-mock state #:root-mount "/"))
-      (mock-state-replay state)))
+    '("mkfs.ext4" "-F" "-L" "ვაშლი"     ; Georgian, apple (vashli)
+      "/dev/disk/by-partlabel/تفاح")    ; Arabic, apple (tuffah)
+    (last (commands-on-blank
+           (build-filesystem #:device "/dev/disk/by-partlabel/تفاح"
+                             #:mkfs-options '("-L" "ვაშლი")))))
 
-  (test-assert "non-destroy? runtime refuses create before probing"
-    (receive (state) (mock-state)
-      (guard (exn ((destructive-format-refused? exn)
-                   (and (string=? "/dev/sda2"
-                                  (destructive-format-refused-device exn))
-                        (null? (mock-state-replay state)))))
-        ((storage-actions-ref filesystem-storage 'create)
-         (build-filesystem) (mock-runtime state))
-        #f)))
+  (test-equal "a device already formatted as declared plans nothing"
+    '()
+    (plan-filesystem (build-filesystem)
+                     (probed-runtime "TYPE=ext4\nUUID=abc\n")))
 
-  (test-equal "idempotent: a device already formatted as declared skips mkfs"
-    `(,(blkid-of "/dev/sda2"))
-    (receive (state) (mock-state)
-      (parameterize ((current-warning-port (open-output-string)))
-        ((storage-actions-ref filesystem-storage 'create)
-         (build-filesystem #:format 'ext4)
-         (destroy-mock state #:root-mount "/"
-                       #:capture-returns
-                       (capture-yields "DEVNAME=/dev/sda2\nTYPE=ext4\n"))))
-      (mock-state-replay state)))
+  (test-equal "a FAT volume identifier matches whatever its notation"
+    '()
+    (plan-filesystem (build-filesystem #:format 'vfat #:uuid "1234ABCD")
+                     (probed-runtime "TYPE=vfat\nUUID=1234-abcd\n")))
 
-  (test-assert "the idempotent skip warns the user"
-    (receive (state) (mock-state)
-      (define warning (open-output-string))
-      (parameterize ((current-warning-port warning))
-        ((storage-actions-ref filesystem-storage 'create)
-         (build-filesystem #:format 'ext4)
-         (destroy-mock state #:root-mount "/"
-                       #:capture-returns
-                       (capture-yields "DEVNAME=/dev/sda2\nTYPE=ext4\n"))))
-      (string-contains (get-output-string warning) "skipping")))
+  (test-equal "a pinned uuid that differs is destroyed"
+    '(destroy)
+    (kinds (plan-filesystem
+            (build-filesystem #:uuid "12345678-1234-1234-1234-123456789abc")
+            (probed-runtime
+             "TYPE=ext4\nUUID=00000000-0000-0000-0000-000000000000\n"))))
 
-  (test-equal "a pinned uuid that differs re-formats"
-    `(,(blkid-of "/dev/sda2")
-      ("mkfs.ext4" "-F" "-U" "12345678-1234-1234-1234-123456789abc"
-       "/dev/sda2"))
-    (receive (state) (mock-state)
-      (parameterize ((current-warning-port (open-output-string)))
-        ((storage-actions-ref filesystem-storage 'create)
-         (build-filesystem #:uuid "12345678-1234-1234-1234-123456789abc")
-         (destroy-mock
-          state #:root-mount "/"
-          #:capture-returns
-          (capture-yields
-           "DEVNAME=/dev/sda2\nTYPE=ext4\n\
-UUID=00000000-0000-0000-0000-000000000000\n"))))
-      (mock-state-replay state)))
+  (test-assert "another signature is destroyed, and the step says which"
+    (match (plan-filesystem (build-filesystem)
+                            (probed-runtime "TYPE=xfs\nUUID=abc\n"))
+      ((step)
+       (and (eq? 'destroy (step-kind step))
+            (string-contains (step-summary step) "a xfs signature")))))
 
-  (test-equal "force re-formats a device that already matches"
-    '(("mkfs.ext4" "-F" "/dev/sda2"))
+  (test-equal "data with no signature is destroyed"
+    '(destroy)
+    (kinds (plan-filesystem (build-filesystem)
+                            (mock-runtime (mock-state)
+                                          #:exec-returns (const 1)))))
+
+  (test-equal "content the plan makes from scratch is not probed"
+    '((create) ())
     (receive (state) (mock-state)
-      ((storage-actions-ref filesystem-storage 'create)
-       (build-filesystem #:format 'ext4)
-       (runtime
-        (inherit
-         (destroy-mock state #:root-mount "/"
-                       #:capture-returns
-                       (capture-yields "DEVNAME=/dev/sda2\nTYPE=ext4\n")))
-        (force? #t)))
-      (mock-state-replay state))))
+      (define steps
+        (plan-filesystem (build-filesystem) (mock-runtime state)
+                         (context-mark-fresh (plan-context) "/dev/sda2")))
+      (list (kinds steps) (mock-state-replay state))))
+
+  (test-equal "a partition is marked pending before it is formatted"
+    '(("libparted" "commit" "/dev/sda" "name 2 \"partisan-pending-2\"")
+      ("wipefs" "-a" "/dev/sda2")
+      ("mkfs.ext4" "-F" "/dev/sda2"))
+    (append-map step-commands
+                (plan-filesystem (build-filesystem)
+                                 (mock-runtime (mock-state))
+                                 (context-add-partition (plan-context)
+                                                        "/dev/sda2"
+                                                        "/dev/sda" 2 "root"))))
+
+  (test-assert "a mounted device is not formatted"
+    (guard (exception ((device-in-use-error? exception)
+                       (string=? "/dev/sda2"
+                                 (device-in-use-device exception))))
+      (plan-filesystem
+       (build-filesystem)
+       (mock-runtime (mock-state)
+                     #:capture-returns
+                     (match-lambda
+                       (("lsblk" . _)
+                        (values 0 "{\"blockdevices\":[{\"path\":\
+\"/dev/sda2\",\"mountpoints\":[\"/\"]}]}" ""))
+                       (_ (values 0 "TYPE=xfs\n" "")))))
+      #f)))
 
 (test-group "mount"
   (test-equal "first mount of an absent device: mkdir + mount"
@@ -259,6 +265,27 @@ UUID=00000000-0000-0000-0000-000000000000\n"))))
                                                           ; (pingguo)
       (lambda (path) (procfs-mounted-at? "/srv/苹果" path)))))
 
+(test-group "probe-signature"
+  (test-equal "blkid finding nothing reads as no signature"
+    'none
+    (probe-signature (mock-runtime (mock-state)
+                                   #:capture-returns
+                                   (lambda (command) (values 2 "" "")))
+                     "/dev/sda1"))
+
+  (test-assert "blkid failing to read raises &unreadable-device"
+    (guard (exception ((unreadable-device? exception)
+                       (string=? "/dev/sda1"
+                                 (unreadable-device-device exception))))
+      (probe-signature
+       (mock-runtime (mock-state)
+                     #:capture-returns
+                     (lambda (command)
+                       (values 2 ""
+                               "blkid: error: /dev/sda1: Permission denied\n")))
+       "/dev/sda1")
+      #f)))
+
 (test-group "unmount"
   (test-equal "emits a umount argv for the mountpoint"
     '(("umount" "/mnt"))
@@ -270,8 +297,7 @@ UUID=00000000-0000-0000-0000-000000000000\n"))))
 (test-group "root-mount prepending"
   (define (rebasing-runtime state)
     (runtime (inherit (mock-runtime state))
-             (root-mount "/target")
-             (destroy? #t)))
+             (root-mount "/target")))
 
   (test-equal "mount rebases the declared mountpoint under runtime-root-mount"
     '(("mkdir" "-p" "/target/boot")

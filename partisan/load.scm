@@ -4,6 +4,7 @@
 (define-module (partisan load)
   #:use-module (partisan errors)
   #:use-module (partisan storage)
+  #:use-module ((partisan topology) #:select (layout?))
   #:use-module (ice-9 exceptions)
   #:use-module (ice-9 format)
   #:use-module (ice-9 match)
@@ -15,7 +16,24 @@
             layout-sandbox-bindings
 
             error-message
-            render-error))
+            render-error
+
+            &layout-evaluation-failed
+            make-layout-evaluation-failed
+            layout-evaluation-failed?
+            layout-evaluation-failed-file
+
+            &layout-module-form
+            make-layout-module-form
+            layout-module-form?
+            layout-module-form-file
+            layout-module-form-line
+
+            &not-a-layout
+            make-not-a-layout
+            not-a-layout?
+            not-a-layout-file
+            not-a-layout-value))
 
 (define-exception-type &module-sever-failure &partisan-error
   make-module-sever-failure module-sever-failure?
@@ -28,6 +46,72 @@
     (format #f "can't sever module ~s from its parent"
             (module-name module)))
    (make-exception-with-origin 'partisan)))
+
+(define-exception-type &layout-evaluation-failed &partisan-error
+  make-layout-evaluation-failed layout-evaluation-failed?
+  (file layout-evaluation-failed-file))
+
+(define (exception-text exception)
+  (string-trim-right
+   (call-with-output-string
+     (lambda (port)
+       (print-exception port #f (exception-kind exception)
+                        (exception-args exception))))))
+
+(define (layout-evaluation-error file exception)
+  (make-exception
+   (make-layout-evaluation-failed file)
+   (make-exception-with-message
+    (format #f "~a: ~a" file (exception-text exception)))
+   (make-exception-with-origin 'partisan)))
+
+(define (truncated-object->string value)
+  (define text (object->string value))
+  (if (> (string-length text) 60)
+      (string-append (string-take text 59) "…")
+      text))
+
+(define-exception-type &not-a-layout &partisan-error
+  make-not-a-layout not-a-layout?
+  (file not-a-layout-file)
+  (value not-a-layout-value))
+
+(define (not-a-layout-error file value)
+  (make-exception
+   (make-not-a-layout file value)
+   (make-exception-with-message
+    (format #f "~a: evaluates to ~a, not to a (layout …) form"
+            file (truncated-object->string value)))
+   (make-exception-with-origin 'partisan)))
+
+(define-exception-type &layout-module-form &partisan-error
+  make-layout-module-form layout-module-form?
+  (file layout-module-form-file)
+  (line layout-module-form-line))
+
+(define (layout-module-form-error file line form)
+  (make-exception
+   (make-layout-module-form file line)
+   (make-exception-with-message
+    (format #f "~a:~a: remove this ~a form: layout files get the layout \
+constructors without importing any module" file line form))
+   (make-exception-with-origin 'partisan)))
+
+(define %module-forms '(use-modules define-module))
+
+(define (check-module-forms file forms)
+  (for-each (lambda (form)
+              (match form
+                (((? (lambda (head) (memq head %module-forms)) head) . _)
+                 (raise-exception
+                  (layout-module-form-error
+                   file
+                   (match (assq-ref (source-properties form) 'line)
+                     (#f "?")
+                     (line (+ line 1)))
+                   head)))
+                (_ #t)))
+            forms))
 
 ;;;
 ;;; Evaluate layout files in an '(ice-9 sandbox)' module that only exposes
@@ -83,26 +167,11 @@
 
 ;; Return (MODULE-NAME CONSTRUCTOR ...) import specs, one per module, for
 ;; the constructor of every '<storage>' on '%partisan-storage-path'.
-(define (constructor-bindings)
-  (define by-module (make-hash-table))
-  (for-each
-   (lambda (storage)
-     (define module (storage-defining-module storage))
-     (when module
-       (hash-set! by-module module
-                  (cons (storage-selector storage)
-                        (hash-ref by-module module '())))))
-   (fold-storages cons '()))
-  (hash-fold (lambda (module constructors result)
-               (cons (cons module constructors) result))
-             '()
-             by-module))
-
 (define (layout-sandbox-bindings)
   "Return the bindings layout files can use: @code{layout} and the
 constructor of each discovered @code{(partisan types …)} type."
   (cons (list '(partisan topology) 'layout)
-        (constructor-bindings)))
+        (storage-constructor-bindings)))
 
 ;; Adapted from 'load/isolated' in Guix' (guix ui).  The allocation limit
 ;; is raised from 1 MB to 10 MB: interpreting a whole layout tree
@@ -119,15 +188,34 @@ constructor of each discovered @code{(partisan types …)} type."
           (call-with-input-file file
             (lambda (port)
               (set-port-filename! port file)
-              (eval (read/safe port) module))
+              (define expression (read/safe port))
+              (check-module-forms
+               file
+               (match expression
+                 (('begin forms ...) forms)
+                 (form (list form))))
+              (eval expression module))
             #:encoding "UTF-8"))))
     (lambda ()
       (sever-module! module))))
 
 (define* (load-layout file #:key (bindings (layout-sandbox-bindings)))
   "Evaluate FILE in a sandbox providing BINDINGS and return the
-@code{<layout>} it constructs."
-  (load/isolated file bindings))
+@code{<layout>} it constructs.  Raise @code{&layout-evaluation-failed} when
+evaluation fails other than with a partisan error, and
+@code{&not-a-layout} when FILE evaluates to something else."
+  (define value
+    (with-exception-handler
+        (lambda (exception)
+          (raise-exception
+           (if (partisan-error? exception)
+               exception
+               (layout-evaluation-error file exception))))
+      (lambda () (load/isolated file bindings))
+      #:unwind? #t))
+  (unless (layout? value)
+    (raise-exception (not-a-layout-error file value)))
+  value)
 
 ;;;
 ;;; Error rendering.  The file:line:column diagnostic with source excerpt

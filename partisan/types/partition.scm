@@ -99,6 +99,5 @@ libparted, for example @code{\"fat32\"}, @code{\"ext4\"} or
 (define partition-storage
   (storage
    (schema partition-schema)
-   (actions (list (storage-action 'create partition-noop)
-                  (storage-action 'mount partition-noop)
+   (actions (list (storage-action 'mount partition-noop)
                   (storage-action 'unmount partition-noop)))))

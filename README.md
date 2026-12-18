@@ -18,7 +18,6 @@ To use autotools you need at least the following dependencies:
 - automake
 - guile
 - guile-arguments
-- guile-fibers
 - guile-json
 - guile-parted
 - make

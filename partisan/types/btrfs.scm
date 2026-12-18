@@ -5,6 +5,7 @@
   #:use-module (partisan errors)
   #:use-module (partisan introspection)
   #:use-module (partisan log)
+  #:use-module (partisan plan)
   #:use-module (partisan runtime)
   #:use-module (partisan schema)
   #:use-module (partisan schema fields)
@@ -19,6 +20,7 @@
   #:use-module ((partisan tools util-linux)
                 #:select (mount! umount!))
   #:use-module (ice-9 exceptions)
+  #:use-module (ice-9 format)
   #:use-module (ice-9 match)
   #:use-module (srfi srfi-1)
   #:export (btrfs-subvolume
@@ -75,29 +77,43 @@ such as @code{(\"compress=zstd\" \"noatime\")}."
 ;; Mount the top level by its fixed identifier 5 (btrfs(5)).
 (define %top-level-mount-options "subvolid=5")
 
-(define (btrfs-subvolume-create self runtime)
+(define (create-subvolume! self runtime)
+  (call-with-scratch-mount
+   runtime (btrfs-subvolume-device self) "btrfs"
+   (lambda (directory)
+     (btrfs-subvolume-create!
+      runtime (string-append directory "/" (btrfs-subvolume-path self))))
+   #:options %top-level-mount-options))
+
+(define (observe-subvolume-path runtime path)
+  (if (btrfs-subvolume-present? runtime path)
+      'subvolume
+      (match ((runtime-exec runtime) "test" "-e" path)
+        (0 'other)
+        (_ 'absent))))
+
+(define (btrfs-subvolume-plan self context runtime)
   (define device (btrfs-subvolume-device self))
   (define path (btrfs-subvolume-path self))
-
-  (unless (runtime-destroy? runtime)
-    (raise-exception (destructive-subvolume-creation-error device path)))
-
-  (define scratch (scratch-directory runtime device))
-  (define target (string-append scratch "/" path))
-
-  (mount! runtime device scratch
-          #:type "btrfs"
-          #:options %top-level-mount-options)
-
-  (if (and (not (runtime-dry-run? runtime))
-           (not (runtime-force? runtime))
-           (btrfs-subvolume-present? runtime target))
-      (warn "skipping creation of btrfs subvolume ~a on ~a: \
-already present"
-            path device)
-      (btrfs-subvolume-create! runtime target))
-
-  (umount! runtime scratch))
+  (define (observed)
+    (if (context-fresh? context device)
+        'absent
+        (call-with-observation-mount
+         runtime device "btrfs" (string-append "/" path)
+         (lambda (directory)
+           (observe-subvolume-path runtime
+                                   (string-append directory "/" path))))))
+  (match (observed)
+    ('subvolume (values '() context))
+    ('other (raise-exception (subvolume-path-occupied-error device path)))
+    ('absent
+     (values (list (step (kind 'create)
+                         (device device)
+                         (summary (format #f "create btrfs subvolume ~a \
+on ~a" path device))
+                         (run (lambda (runtime)
+                                (create-subvolume! self runtime)))))
+             context))))
 
 (define (subvolume-mount-options-string self)
   (string-join (cons (string-append "subvol=" (btrfs-subvolume-path self))
@@ -110,7 +126,8 @@ already present"
   (define (attach)
     (define target (prepend-root-mount (runtime-root-mount runtime)
                                        declared))
-    (unless (procfs-mounted-at? target)
+    (unless (procfs-mounted-at? target "/proc/mounts"
+                                (runtime-read-file runtime))
       (when (btrfs-subvolume-create-mountpoint? self)
         (make-directory*! runtime target))
       (mount! runtime (btrfs-subvolume-device self) target
@@ -134,7 +151,9 @@ already present"
   (define subvolume-mounts
     (filter-map
      (lambda (candidate)
-       (define relative-path (procfs-subvolume-path candidate))
+       (define relative-path
+         (procfs-subvolume-path candidate "/proc/mounts"
+                                (runtime-read-file runtime)))
        (define rebased (rebase-mountpoint candidate root))
        (and relative-path rebased (cons relative-path rebased)))
      (block-device-facts-mountpoints facts)))
@@ -163,11 +182,12 @@ already present"
 (define btrfs-subvolume-storage
   (storage
    (schema btrfs-subvolume-schema)
-   (actions (list (storage-action 'create btrfs-subvolume-create)
-                  (storage-action 'mount btrfs-subvolume-mount)
+   (actions (list (storage-action 'mount btrfs-subvolume-mount)
                   (storage-action 'unmount btrfs-subvolume-unmount)))
-   (specs (list (storage-spec 'introspect btrfs-subvolume-introspect)))
-   (tools (list (cons 'create '("mktemp" "mount" "umount" "btrfs"))
+   (specs (list (storage-spec 'introspect btrfs-subvolume-introspect)
+                (storage-spec 'plan btrfs-subvolume-plan)))
+   (tools (list (cons 'apply '("mktemp" "mount" "umount" "rmdir" "btrfs"
+                               "test"))
                 (cons 'mount '("mount" "mkdir"))
                 (cons 'unmount '("umount"))))
    (mount-path (lambda (self)

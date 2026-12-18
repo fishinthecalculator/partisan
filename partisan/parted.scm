@@ -2,19 +2,17 @@
 ;;; Copyright © 2026 Giacomo Leidi <therewasa@fishinthecalculator.me>
 
 (define-module (partisan parted)
+  #:use-module ((partisan errors) #:select (unreadable-device-error))
   #:use-module (partisan parted errors)
-  #:use-module (partisan parted operations)
-  #:use-module (partisan runtime)
-  #:use-module ((partisan tools util-linux) #:select (blockdev-rereadpt!))
   #:use-module (partisan schema)
   #:use-module (partisan schema fields)
+  #:use-module (guix-lib guix records)
   #:use-module (ice-9 exceptions)
   #:use-module (ice-9 format)
   #:use-module (ice-9 match)
   #:use-module (srfi srfi-1)
   #:use-module ((parted device)
-                #:select (device-sync
-                          get-device
+                #:select (get-device
                           probe-all-devices!))
   #:use-module ((parted disk)
                 #:select (DISK-FLAG-GPT-PMBR-BOOT
@@ -34,11 +32,16 @@
                           data-partition?
                           disk-add-partition
                           disk-commit
+                          disk-get-flag
                           disk-new
                           disk-new-fresh
                           disk-partitions
+                          disk-remove-partition*
                           disk-set-flag
                           disk-type-get
+                          partition-get-flag
+                          partition-get-name
+                          partition-is-flag-available?
                           partition-new
                           partition-set-flag
                           partition-set-name
@@ -52,11 +55,22 @@
                 #:select (constraint-any))
   #:use-module ((parted structs)
                 #:select (device-path
-                          disk-device))
+                          device-sector-size
+                          disk-device
+                          disk-disk-type
+                          disk-type-name
+                          geometry-end
+                          geometry-start
+                          partition-geom
+                          partition-number))
   #:export (%sector-size
 
             %partition-flag-name
+            %partition-flags
             %gpt-partition-name
+            %pending-partition-name-prefix
+            pending-partition-name
+            pending-partition-name?
 
             gpt-table
             gpt-table?
@@ -75,11 +89,26 @@
             partition-spec-filesystem-type-name
             partition-spec-flags
 
-            compile-operations
-            operation->command
-            operations->commands
-            apply-operations!
-            commit-partitions!
+            observed-partition
+            observed-partition?
+            observed-partition-number
+            observed-partition-name
+            observed-partition-start-sector
+            observed-partition-end-sector
+            observed-partition-flags
+
+            table-observation
+            table-observation?
+            table-observation-device
+            table-observation-label
+            table-observation-partitions
+            table-observation-pmbr-boot?
+            table-observation-sector-size
+
+            table-edit->string
+            table-edits->command
+            read-partition-table
+            commit-partition-table!
 
             data-partitions))
 
@@ -97,6 +126,17 @@
 ;; 36th leaves no room for the NUL.
 (define %gpt-partition-name-max-length 35)
 
+(define %pending-partition-name-prefix "partisan-pending-")
+
+(define (pending-partition-name number)
+  "Return the name partition NUMBER carries while its content is made."
+  (string-append %pending-partition-name-prefix (number->string number)))
+
+(define (pending-partition-name? name)
+  "Return @code{#t} when NAME marks a partition whose content is not
+complete."
+  (string-prefix? %pending-partition-name-prefix name))
+
 ;; A GPT partition name: text normalized to NFC, at most
 ;; %gpt-partition-name-max-length characters, all in the Basic
 ;; Multilingual Plane.
@@ -111,34 +151,12 @@
         (and (string? value) (string-normalize-nfc value)))
       (if (and name
                (<= (string-length name) %gpt-partition-name-max-length)
-               (string-every basic-multilingual-plane? name))
+               (string-every basic-multilingual-plane? name)
+               (not (pending-partition-name? name)))
           name
           (raise-exception
            (field-type-error %gpt-partition-name value source)))))
    (example "root")))
-
-(define (parted-error message)
-  (make-exception
-   (make-parted-error)
-   (make-exception-with-message message)
-   (make-exception-with-origin 'partisan)))
-
-(define (parted-mklabel-error device-path)
-  (make-exception
-   (make-parted-mklabel-failed device-path)
-   (make-exception-with-message
-    (format #f "libparted refused to create a GPT label on ~a"
-            device-path))
-   (make-exception-with-origin 'partisan)))
-
-(define (destructive-operation-error device-path)
-  (make-exception
-   (make-destructive-operation-refused device-path)
-   (make-exception-with-message
-    (format #f "refusing to perform destructive operation on ~a: \
-the runtime is not authorised"
-            device-path))
-   (make-exception-with-origin 'partisan)))
 
 ;;;
 ;;; Geometry.
@@ -148,6 +166,9 @@ the runtime is not authorised"
 ;; for regular files, and the unit of the start-sector and end-sector
 ;; fields of <partition>.
 (define %sector-size 512)
+
+(define (sectors-per-device-sector device)
+  (quotient (device-sector-size device) %sector-size))
 
 ;;;
 ;;; Partitions
@@ -233,107 +254,34 @@ needed by BIOS firmware that boots via the protective MBR."
 
 ;; See Guix issue #55549
 ;; Emit the per-partition operation sequence for SPEC under DEVICE.
-(define (compile-partition-operations device spec)
-  (define number (partition-spec-number spec))
-  (append
-   (list (mkpart-op
-          (device device)
-          (number number)
-          (start-sector (partition-spec-start-sector spec))
-          (end-sector (partition-spec-end-sector spec))
-          (filesystem-type-name (partition-spec-filesystem-type-name spec)))
-         (set-name-op
-          (device device)
-          (number number)
-          (name (partition-spec-name spec)))
-         (set-system-op
-          (device device)
-          (number number)
-          (filesystem-type-name (partition-spec-filesystem-type-name spec))))
-   (map (lambda (flag)
-          (set-flag-op
-           (device device)
-           (number number)
-           (flag flag)))
-        (partition-spec-flags spec))))
+(define %partition-flags
+  '(bios-grub boot esp hidden lba legacy-boot lvm msft-data msft-reserved
+    raid root swap))
 
-(define (compile-operations table)
-  "Return the ordered list of @code{parted-operation} records that
-creates TABLE."
-  (define device (gpt-table-device table))
-  (append
-   (list (mklabel-op (device device)))
-   (if (gpt-table-pmbr-boot? table)
-       (list (set-pmbr-boot-op (device device)))
-       '())
-   (append-map (lambda (spec) (compile-partition-operations device spec))
-               (gpt-table-partitions table))
-   (list (commit-op (device device))
-         (sync-op (device device)))))
+(define-record-type* <observed-partition> observed-partition
+  make-observed-partition observed-partition?
+  (number observed-partition-number)
+  (name observed-partition-name)
+  (start-sector observed-partition-start-sector)
+  (end-sector observed-partition-end-sector)
+  (flags observed-partition-flags (default '())))
 
 ;;;
 ;;; Render lists of operation records to list of commands.
 ;;;
+(define-record-type* <table-observation> table-observation
+  make-table-observation table-observation?
+  (device table-observation-device)
+  (label table-observation-label (default #f))
+  (partitions table-observation-partitions (default '()))
+  (pmbr-boot? table-observation-pmbr-boot? (default #f))
+  (sector-size table-observation-sector-size (default %sector-size)))
 
-(define (operation->command operation)
-  "Render OPERATION, a parted-operation record, into a list of
-strings shaped like an argv."
-  (match operation
-    ((? mklabel-op?
-        (= mklabel-op-device device))
-     (list "libparted" "mklabel" device "gpt"))
-    ((? mkpart-op?
-        (= mkpart-op-device device)
-        (= mkpart-op-number number)
-        (= mkpart-op-start-sector start-sector)
-        (= mkpart-op-end-sector end-sector)
-        (= mkpart-op-filesystem-type-name filesystem-type-name))
-     (list "libparted" "mkpart" device
-           (number->string number)
-           (number->string start-sector)
-           (number->string end-sector)
-           filesystem-type-name))
-    ((? set-name-op?
-        (= set-name-op-device device)
-        (= set-name-op-number number)
-        (= set-name-op-name name))
-     (list "libparted" "set-name" device
-           (number->string number)
-           name))
-    ((? set-system-op?
-        (= set-system-op-device device)
-        (= set-system-op-number number)
-        (= set-system-op-filesystem-type-name filesystem-type-name))
-     (list "libparted" "set-system" device
-           (number->string number)
-           filesystem-type-name))
-    ((? set-flag-op?
-        (= set-flag-op-device device)
-        (= set-flag-op-number number)
-        (= set-flag-op-flag flag))
-     (list "libparted" "set-flag" device
-           (number->string number)
-           (symbol->string flag)
-           "on"))
-    ((? set-pmbr-boot-op?
-        (= set-pmbr-boot-op-device device))
-     (list "libparted" "set-pmbr-boot" device "on"))
-    ((? commit-op?
-        (= commit-op-device device))
-     (list "libparted" "commit" device))
-    ((? sync-op?
-        (= sync-op-device device))
-     (list "blockdev" "--rereadpt" device))
-    (_
-     (raise-exception
-      (parted-error
-       (format #f "operation->command: not a parted operation: ~s"
-               operation))))))
-
-(define (operations->commands operations)
-  "Apply @code{operation->command} to each element of
-OPERATIONS and return the resulting list."
-  (map operation->command operations))
+(define (parted-error message)
+  (make-exception
+   (make-parted-error)
+   (make-exception-with-message message)
+   (make-exception-with-origin 'partisan)))
 
 ;; Translate FLAG, a symbol from %partition-flag-name, into the
 ;; libparted PARTITION-FLAG-* integer constant.
@@ -359,46 +307,11 @@ free-space, metadata and protected slots."
 
 ;; Probe DEVICE-PATH, return its <device> record, raising &parted-error
 ;; when libparted refuses to open it.
-(define (open-table device-path)
-  (define device (get-device device-path))
-  (unless device
-    (raise-exception
-     (parted-error
-      (format #f "libparted can't to open ~s" device-path))))
-  device)
-
 ;; Create a fresh GPT label on DEVICE and return the resulting <disk>
 ;; record.  Raises &parted-mklabel-failed when disk-new-fresh returns #f.
-(define (create-fresh-gpt device)
-  (define disk (disk-new-fresh device (disk-type-get "gpt")))
-  (unless disk
-    (raise-exception (parted-mklabel-error (device-path device))))
-  disk)
-
-(define %rereadpt-attempts 16)
-
 ;; Return #t when PATH is a block device.
-(define (block-device-path? path)
-  (with-exception-handler
-      (lambda (exception)
-        (if (eq? 'system-error (exception-kind exception))
-            #f
-            (raise-exception exception)))
-    (lambda () (eq? 'block-special (stat:type (stat path))))
-    #:unwind? #t))
-
 ;; Ask the kernel to reread DEVICE-PATH's partition table, retrying up to
 ;; '%rereadpt-attempts' times.  Loop devices are not polled.
-(define (rereadpt! device-path runtime)
-  (define (loop-device? path)
-    (string-prefix? "/dev/loop" path))
-  (define (poll remaining)
-    (or (<= remaining 0)
-        (eqv? 0 (blockdev-rereadpt! runtime device-path))
-        (poll (- remaining 1))))
-  (or (loop-device? device-path)
-      (poll %rereadpt-attempts)))
-
 (define (init-parted!)
   (probe-all-devices!)
   (exception-set-handler
@@ -406,121 +319,208 @@ free-space, metadata and protected slots."
 
 ;; Open DEVICE-PATH, create a fresh GPT label on it, and return the
 ;; resulting (device . disk) pair.
-(define (apply-mklabel device-path)
-  (define device (open-table device-path))
-  (define disk (create-fresh-gpt device))
-  (cons device disk))
+(define (assert-device-readable device-path)
+  (when (and (file-exists? device-path)
+             (not (access? device-path R_OK)))
+    (raise-exception (unreadable-device-error device-path))))
 
 ;; Run a mkpart-op against DISK and return the resulting <partition>
 ;; record.
-(define (apply-mkpart disk operation)
+(define (open-device device-path)
+  (define device
+    (and (file-exists? device-path)
+         (false-if-exception (get-device device-path))))
+  (unless device
+    (raise-exception
+     (parted-error
+      (format #f "libparted can't open ~s" device-path))))
+  device)
+
+(define (partition->observed partition factor)
+  (define (set? flag)
+    (define value (flag-symbol->integer flag))
+    (and (partition-is-flag-available? partition value)
+         (partition-get-flag partition value)))
+  (observed-partition
+   (number (partition-number partition))
+   (name (string-normalize-nfc (partition-get-name partition)))
+   (start-sector (* factor (geometry-start (partition-geom partition))))
+   (end-sector (- (* factor (+ 1 (geometry-end (partition-geom partition))))
+                  1))
+   (flags (filter set? %partition-flags))))
+
+(define (read-partition-table device-path)
+  "Read the partition table of DEVICE-PATH, a block device or a disk
+image, with libparted and return a @code{<table-observation>}."
+  (assert-device-readable device-path)
+  (init-parted!)
+  (define device (open-device device-path))
+  (define disk (disk-new device))
+  (define label (and disk (disk-type-name (disk-disk-type disk))))
+  (define factor (sectors-per-device-sector device))
+  (define medium-sector-size (device-sector-size device))
+  (if (equal? label "gpt")
+      (table-observation
+       (device device-path)
+       (label label)
+       (sector-size medium-sector-size)
+       (partitions (sort (map (lambda (partition)
+                                (partition->observed partition factor))
+                              (data-partitions disk))
+                         (lambda (left right)
+                           (< (observed-partition-number left)
+                              (observed-partition-number right)))))
+       (pmbr-boot? (match (disk-get-flag disk DISK-FLAG-GPT-PMBR-BOOT)
+                     ((? integer? value) (not (zero? value)))
+                     (value (and value #t)))))
+      (table-observation
+       (device device-path)
+       (label label)
+       (sector-size medium-sector-size))))
+
+(define (table-edit->string edit)
+  "Return EDIT, a table edit, as text naming the equivalent parted(8)
+command."
+  (match edit
+    (('label) "mklabel gpt")
+    (('delete number) (format #f "rm ~a" number))
+    (('add spec)
+     (format #f "mkpart ~a ~s ~s ~a ~a~{ set:~a~}"
+             (partition-spec-number spec)
+             (pending-partition-name (partition-spec-number spec))
+             (partition-spec-filesystem-type-name spec)
+             (partition-spec-start-sector spec)
+             (partition-spec-end-sector spec)
+             (partition-spec-flags spec)))
+    (('set-name number name) (format #f "name ~a ~s" number name))
+    (('set-flag number flag) (format #f "set ~a ~a on" number flag))
+    (('set-pmbr-boot on?)
+     (format #f "disk_set pmbr_boot ~a" (if on? "on" "off")))))
+
+(define (table-edits->command device edits)
+  "Return the argv-shaped list of strings standing for committing EDITS
+to DEVICE: what dry runs record and plans print."
+  (cons* "libparted" "commit" device (map table-edit->string edits)))
+
+(define (partition-numbered disk number)
+  (or (find (lambda (partition) (= number (partition-number partition)))
+            (data-partitions disk))
+      (raise-exception
+       (parted-error
+        (format #f "no partition ~a on ~a" number
+                (gpt-device-path disk))))))
+
+(define (gpt-device-path disk)
+  (device-path (disk-device disk)))
+
+(define (add-partition! disk spec)
   (define filesystem-type
-    (filesystem-type-get
-     (mkpart-op-filesystem-type-name operation)))
-  (define device (mkpart-op-device operation))
-  (define start (mkpart-op-start-sector operation))
-  (define end (mkpart-op-end-sector operation))
-  (define partition (partition-new
-                     disk
-                     #:type PARTITION-TYPE-NORMAL
-                     #:filesystem-type filesystem-type
-                     #:start start
-                     #:end end))
-  (define constraint (constraint-any (disk-device disk)))
-  (unless (disk-add-partition disk partition constraint)
+    (filesystem-type-get (partition-spec-filesystem-type-name spec)))
+  (define factor (sectors-per-device-sector (disk-device disk)))
+  (define start (partition-spec-start-sector spec))
+  (define end (partition-spec-end-sector spec))
+  (unless (and (zero? (modulo start factor))
+               (zero? (modulo (+ end 1) factor)))
+    (raise-exception
+     (parted-error
+      (format #f "partition ~a of ~a must start and end on the ~a-byte \
+sectors of the device"
+              (partition-spec-number spec) (gpt-device-path disk)
+              (* factor %sector-size)))))
+  (define partition
+    (partition-new disk
+                   #:type PARTITION-TYPE-NORMAL
+                   #:filesystem-type filesystem-type
+                   #:start (quotient start factor)
+                   #:end (- (quotient (+ end 1) factor) 1)))
+  (unless (disk-add-partition disk partition
+                              (constraint-any (disk-device disk)))
     (raise-exception
      (parted-error
       (format #f "libparted refused to add partition ~a on ~a"
-              (mkpart-op-number operation)
-              device))))
-  partition)
-
-(define (apply-set-name partition operation)
-  (partition-set-name partition (set-name-op-name operation)))
-
-(define (apply-set-system partition operation)
-  (define filesystem-type
-    (filesystem-type-get
-     (set-system-op-filesystem-type-name operation)))
-  (partition-set-system partition filesystem-type))
-
-(define (apply-set-flag partition operation)
-  (define flag (flag-symbol->integer (set-flag-op-flag operation)))
-  (partition-set-flag partition flag 1))
-
-(define (apply-set-pmbr-boot disk)
-  (disk-set-flag disk DISK-FLAG-GPT-PMBR-BOOT 1))
-
-(define (commit-disk! disk operation)
-  (unless (disk-commit disk)
+              (partition-spec-number spec) (gpt-device-path disk)))))
+  (unless (= (partition-number partition) (partition-spec-number spec))
     (raise-exception
      (parted-error
-      (format #f "libparted refused to commit table on ~a"
-              (commit-op-device operation))))))
+      (format #f "libparted numbered partition ~a of ~a as ~a"
+              (partition-spec-number spec) (gpt-device-path disk)
+              (partition-number partition)))))
+  (partition-set-name partition
+                      (pending-partition-name (partition-spec-number spec)))
+  (partition-set-system partition filesystem-type)
+  (for-each (lambda (flag)
+              (partition-set-flag partition (flag-symbol->integer flag) 1))
+            (partition-spec-flags spec)))
 
-(define (apply-operations! operations runtime)
-  "Apply OPERATIONS with libparted.  They must start with a
-@code{mklabel-op} and end with a @code{commit-op} and a @code{sync-op}."
+(define (apply-table-edit! disk edit)
+  (match edit
+    (('delete number)
+     (disk-remove-partition* disk (partition-numbered disk number)))
+    (('add spec)
+     (add-partition! disk spec))
+    (('set-name number name)
+     (partition-set-name (partition-numbered disk number) name))
+    (('set-flag number flag)
+     (partition-set-flag (partition-numbered disk number)
+                         (flag-symbol->integer flag) 1))
+    (('set-pmbr-boot on?)
+     (disk-set-flag disk DISK-FLAG-GPT-PMBR-BOOT (if on? 1 0)))))
+
+(define (edited-disk device device-path edits)
+  (match edits
+    ((('label) . _)
+     (or (disk-new-fresh device (disk-type-get "gpt"))
   ;; Walk the partition operations.
-  (define (walk-operations device disk remaining current-partition)
-    (define (next rest partition)
-      (walk-operations device disk rest partition))
-    (match remaining
-      (() #t)
-      ((operation . rest)
-       (match operation
-         ((? set-pmbr-boot-op?)
-          (apply-set-pmbr-boot disk)
-          (next rest current-partition))
-         ((? mkpart-op?)
-          (next rest (apply-mkpart disk operation)))
-         ((? set-name-op?)
-          (apply-set-name current-partition operation)
-          (next rest current-partition))
-         ((? set-system-op?)
-          (apply-set-system current-partition operation)
-          (next rest current-partition))
-         ((? set-flag-op?)
-          (apply-set-flag current-partition operation)
-          (next rest current-partition))
-         ((? commit-op?)
-          (commit-disk! disk operation)
-          (next rest current-partition))
-         ((? sync-op?)
           ;; Syncing a committed file device would abort inside
           ;; libparted.
-          (when (block-device-path? (sync-op-device operation))
-            (device-sync device)
-            (rereadpt! (sync-op-device operation) runtime))
-          (next rest current-partition))
-         (_ *unspecified*)))))
-  (dynamic-wind
-    init-parted!
-    (lambda ()
-      (match operations
-        (((? mklabel-op? first-op) . rest)
-         (match (apply-mklabel (mklabel-op-device first-op))
-           ((device . disk)
-            (walk-operations device disk rest #f))))
-        (_
          (raise-exception
           (parted-error
-           "apply-operations! expects a list beginning with mklabel-op")))))
-    (const #t)))
+           (format #f "libparted refused to create a GPT label on ~a"
+                   device-path)))))
+    (_
+     (define disk (disk-new device))
+     (unless (and disk (equal? "gpt" (disk-type-name (disk-disk-type disk))))
+       (raise-exception
+        (parted-error
+         (format #f "~a holds no GPT to edit" device-path))))
+     disk)))
 
 ;;;
 ;;; The commit API
 ;;;
+(define (block-device-path? path)
+  (match (stat path #f)
+    (#f #f)
+    (status (eq? 'block-special (stat:type status)))))
 
-(define (commit-partitions! table runtime)
-  "Commit TABLE through RUNTIME, or only trace it in dry-run mode.  Raise
-@code{&destructive-operation-refused} unless RUNTIME allows destruction."
-  (unless (runtime-destroy? runtime)
-    (raise-exception
-     (destructive-operation-error (gpt-table-device table))))
-  (define operations (compile-operations table))
-  (if (runtime-dry-run? runtime)
-      (for-each (lambda (vector)
-                  (apply (runtime-exec runtime) vector))
-                (operations->commands operations))
-      (apply-operations! operations runtime)))
+(define (call-with-device-lock device-path thunk)
+  (define port (open device-path O_WRONLY))
+  (dynamic-wind
+    (lambda () (flock port LOCK_EX))
+    thunk
+    (lambda () (close-port port))))
+
+(define (commit-partition-table! device-path edits reread)
+  "Apply EDITS, a list of table edits, to the partition table of
+DEVICE-PATH and write them in one libparted commit, holding an exclusive
+lock on the device; libparted flushes the device when the commit closes
+it.  Then, for a block device, call REREAD with DEVICE-PATH so the kernel
+sees the new table."
+  (assert-device-readable device-path)
+  (init-parted!)
+  (define device (open-device device-path))
+  (call-with-device-lock device-path
+    (lambda ()
+      (define disk (edited-disk device device-path edits))
+      (for-each (lambda (edit)
+                  (match edit
+                    (('label) *unspecified*)
+                    (_ (apply-table-edit! disk edit))))
+                edits)
+      (unless (disk-commit disk)
+        (raise-exception
+         (parted-error
+          (format #f "libparted refused to commit the table of ~a"
+                  device-path))))))
+  (when (block-device-path? device-path)
+    (reread device-path)))

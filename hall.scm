@@ -14,7 +14,6 @@
  (dependencies
   (("guile-parted" (parted))
    ("guile-arguments" (arguments))
-   ("guile-fibers" (fibers))
    ("guile-json" (json))))
  (build-dependencies ())
  (target-dependencies ())
@@ -47,7 +46,7 @@
            "partisan"
            ((directory
              "parted"
-             ((scheme-file "operations") (scheme-file "errors")))
+             ((scheme-file "errors")))
             (scheme-file "parted")
             (directory "topology" ((scheme-file "errors")))
             (scheme-file "topology")
@@ -70,6 +69,7 @@
               (scheme-file "xfsprogs")
               (scheme-file "btrfs-progs")
               (scheme-file "dosfstools")))
+            (scheme-file "plan")
             (directory
              "types"
              ((scheme-file "disk")

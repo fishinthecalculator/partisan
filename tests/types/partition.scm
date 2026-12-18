@@ -85,12 +85,8 @@
   (test-eq "name field is the selector symbol"
     'partition (storage-selector partition-storage))
 
-  (test-equal "create records no exec calls on a mock runtime"
-    '()
-    (receive (state) (mock-state)
-      ((storage-actions-ref partition-storage 'create)
-       (build-partition) (mock-runtime state))
-      (mock-state-replay state)))
+  (test-assert "a partition plans nothing: its table does"
+    (not (storage-specs-ref partition-storage 'plan)))
 
   (test-equal "mount records no exec calls on a mock runtime"
     '()

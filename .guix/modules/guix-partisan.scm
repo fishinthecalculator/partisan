@@ -4,6 +4,7 @@
   #:use-module (gnu packages autotools)
   #:use-module (gnu packages base)
   #:use-module (gnu packages bash)
+  #:use-module (gnu packages disk)
   #:use-module (gnu packages guile)
   #:use-module (gnu packages guile-xyz)
   #:use-module (gnu packages linux)
@@ -33,6 +34,40 @@
               #:recursive? #t
               #:select? vcs-file?))
 
+(define-public parted/partisan
+  (package
+    (inherit parted)
+    (name "parted-partisan")
+    (source
+     (origin
+       (inherit (package-source parted))
+       (patches
+        (cons (local-file "../patches/parted-gpt-clear-partition-name.patch")
+              (origin-patches (package-source parted))))))))
+
+(define-public guile-parted/partisan
+  (package
+    (inherit guile-parted)
+    (name "guile-parted-partisan")
+    (inputs (modify-inputs (package-inputs guile-parted)
+              (replace "parted" parted/partisan)))))
+
+(define %guile-dependencies
+  (list guile-arguments
+        guile-json-4
+        guile-parted/partisan
+        guix-lib-guix-records.git))
+
+(define (guile-dependency-closure)
+  (delete-duplicates
+   (append %guile-dependencies
+           (append-map (lambda (dependency)
+                         (map second
+                              (package-transitive-propagated-inputs
+                               dependency)))
+                       %guile-dependencies))
+   eq?))
+
 (define-public partisan.git
   (package
    (name "partisan.git")
@@ -50,23 +85,17 @@
                               ,@%default-gnu-imported-modules)
        #~(modify-phases %standard-phases
            (add-after 'install 'wrap-binaries
-             (lambda* (#:key inputs #:allow-other-keys)
+             (lambda _
                (define version (target-guile-effective-version))
                (define site-ccache (string-append "/lib/guile/"
                                                   version "/site-ccache"))
                (define site (string-append "/share/guile/site/" version))
                (define (dep-path env path)
                  (list env ":" 'prefix
-                       (cons (string-append #$output path)
-                             (map (lambda (input)
-                                    (string-append
-                                     (assoc-ref inputs input)
-                                     path))
-                                  (list "guile-arguments"
-                                        "guile-fibers"
-                                        "guile-json"
-                                        "guile-parted"
-                                        "guix-lib-guix-records.git")))))
+                       (map (lambda (directory)
+                              (string-append directory path))
+                            (list #$output
+                                  #$@(guile-dependency-closure)))))
                (define bin (string-append (ungexp output) "/bin/"))
                (wrap-program (string-append bin "parti")
                  (dep-path "GUILE_LOAD_PATH" site)
@@ -92,12 +121,7 @@
           pkg-config
           texinfo))
    (inputs (list bash-minimal util-linux guile-3.0-latest))
-   (propagated-inputs
-    (list guile-arguments
-          guile-fibers
-          guile-json-4
-          guile-parted
-          guix-lib-guix-records.git))
+   (propagated-inputs %guile-dependencies)
    (synopsis "Declarative fronted for libparted")
    (description "This package provides a simple declarative DSL to describe
 disk layouts in Guile Scheme. It is able to apply the layouts to a system using

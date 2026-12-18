@@ -5,15 +5,14 @@
   #:use-module (partisan errors)
   #:use-module (partisan parted)
   #:use-module (partisan parted errors)
-  #:use-module (partisan parted operations)
-  #:use-module (partisan runtime)
   #:use-module (partisan schema fields)
-  #:use-module ((tests helpers runtime)
-                #:select (call-with-mock-state))
-  #:use-module (guix-lib guix records)
+  #:use-module ((partisan types gpt) #:select (gpt gpt-partition-specs))
+  #:use-module ((partisan types partition) #:select (partition))
+  #:use-module (ice-9 binary-ports)
   #:use-module (ice-9 exceptions)
   #:use-module (ice-9 match)
   #:use-module (srfi srfi-1)
+  #:use-module (rnrs bytevectors)
   #:use-module (srfi srfi-64))
 
 (define (build-table . partitions)
@@ -24,152 +23,66 @@
 ;; Return a partition-spec record with a vfat filesystem and a name
 ;; matching 'root-part-N'. EXTRAS is the list of
 ;; flags or name overrides as keyword pairs.
-(define (build-spec number start end . extras)
-  (define (build remaining name flags filesystem-type)
-    (match remaining
-      (()
-       (partition-spec
-        (number number)
-        (name name)
-        (start-sector start)
-        (end-sector end)
-        (filesystem-type-name filesystem-type)
-        (flags flags)))
-      (('flags value . rest)
-       (build rest name value filesystem-type))
-      (('name value . rest)
-       (build rest value flags filesystem-type))
-      (('filesystem-type-name value . rest)
-       (build rest name flags value))))
-  (build extras
-         (string-append "root-part-" (number->string number 10))
-         '()
-         "ext4"))
+(define* (build-spec number start end #:key (flags '())
+                     (name (string-append "root-part-"
+                                          (number->string number)))
+                     (filesystem-type-name "ext4"))
+  (partition-spec
+   (number number)
+   (name name)
+   (start-sector start)
+   (end-sector end)
+   (filesystem-type-name filesystem-type-name)
+   (flags flags)))
 
-(define (operation-kind operation)
-  (match operation
-    ((? mklabel-op?) 'mklabel-op)
-    ((? set-pmbr-boot-op?) 'set-pmbr-boot-op)
-    ((? mkpart-op?) 'mkpart-op)
-    ((? set-name-op?) 'set-name-op)
-    ((? set-system-op?) 'set-system-op)
-    ((? set-flag-op?) 'set-flag-op)
-    ((? commit-op?) 'commit-op)
-    ((? sync-op?) 'sync-op)
-    (_ 'unknown)))
+(define (image-file-name suffix)
+  (string-append (or (getenv "TMPDIR") "/tmp")
+                 "/partisan-parted-" (number->string (getpid)) "-" suffix
+                 ".img"))
 
-(define (partition-operation-kinds spec)
-  (define operations (compile-operations (build-table spec)))
+(define (call-with-image size suffix proc)
+  (define file (image-file-name suffix))
+  (call-with-output-file file (const #t))
+  (truncate-file file size)
+  (dynamic-wind
+    (const #t)
+    (lambda () (proc file))
+    (lambda () (delete-file file))))
   ;; Drop the leading mklabel-op and trailing commit and sync.
-  (map operation-kind (drop (drop-right operations 2) 1)))
 
-(define (mkpart-numbers . specs)
-  (filter-map (lambda (operation)
-                (and (mkpart-op? operation)
-                     (mkpart-op-number operation)))
-              (compile-operations (apply build-table specs))))
+(define %mebibyte (* 1024 1024))
 
-(define (esp-partition-commands)
-  (operations->commands
-   (compile-operations
-    (build-table (build-spec 1 2048 1050623 'flags '(esp))))))
+(define (partition-tuples table)
+  (map (lambda (partition)
+         (list (observed-partition-number partition)
+               (observed-partition-name partition)
+               (observed-partition-start-sector partition)
+               (observed-partition-end-sector partition)
+               (observed-partition-flags partition)))
+       (table-observation-partitions table)))
 
-(define (find-command verb commands)
-  (find (lambda (command)
-          (and (>= (length command) 2)
-               (string=? (second command) verb)))
-        commands))
+(define (ignore-reread device) *unspecified*)
 
-(define %guix-system-table
-  (gpt-table
-   (device "/dev/nvme0n1")
-   (partitions
-    (list
-     (partition-spec (number 1) (name "esp")
-                     (start-sector 2048) (end-sector 1050623)
-                     (filesystem-type-name "fat32")
-                     (flags '(esp boot)))
-     (partition-spec (number 2) (name "system")
-                     (start-sector 1050624) (end-sector 105908223)
-                     (filesystem-type-name "ext4"))
-     (partition-spec (number 3) (name "var")
-                     (start-sector 105908224) (end-sector 315623423)
-                     (filesystem-type-name "ext4"))
-     (partition-spec (number 4) (name "swap")
-                     (start-sector 315623424) (end-sector 349177855)
-                     (filesystem-type-name "linux-swap(v1)"))
-     (partition-spec (number 5) (name "home")
-                     (start-sector 349177856) (end-sector 1953124966)
-                     (filesystem-type-name "ext4"))))))
+(define (with-environment-variable name value thunk)
+  (dynamic-wind
+    (lambda () (setenv name value))
+    thunk
+    (lambda () (unsetenv name))))
+
+(define (name-field name)
+  (define encoded (string->utf16 name (endianness little)))
+  (define field (make-bytevector 72 0))
+  (bytevector-copy! encoded 0 field 0 (bytevector-length encoded))
+  field)
+
+(define (first-entry-name-field file)
+  (call-with-input-file file
+    (lambda (port)
+      (seek port (+ (* 2 512) 56) SEEK_SET)
+      (get-bytevector-n port 72))
+    #:binary #t))
 
 (test-begin "parted")
-
-(test-group "compile-operations"
-  (test-equal "empty partitions list yields mklabel, commit, sync"
-    '(mklabel-op commit-op sync-op)
-    (map operation-kind (compile-operations (build-table))))
-
-  (test-equal "when pmbr-boot? is true a set-pmbr-boot-op is inserted after mklabel"
-    '(mklabel-op set-pmbr-boot-op commit-op sync-op)
-    (map operation-kind
-         (compile-operations (gpt-table
-                              (device "/dev/sda")
-                              (pmbr-boot? #t)))))
-
-  (test-equal "single partition with two flags: partition based operation order"
-    '(mkpart-op set-name-op set-system-op set-flag-op set-flag-op)
-    (partition-operation-kinds (build-spec 1 2048 1050623
-                                           'flags '(esp boot)
-                                           'filesystem-type-name "fat32")))
-
-  (test-equal "two partitions: operations appear in declaration order"
-    '(1 2)
-    (mkpart-numbers (build-spec 1 2048 1050623)
-                    (build-spec 2 1050624 2097151))))
-
-(test-group "operations->commands"
-  (test-equal "mklabel-op rendering"
-    '("libparted" "mklabel" "/dev/sda" "gpt")
-    (car (operations->commands
-          (compile-operations (build-table)))))
-
-  (test-equal "sync-op rendering"
-    '("blockdev" "--rereadpt" "/dev/sda")
-    (last (operations->commands
-           (compile-operations (build-table)))))
-
-  (test-equal "set-flag rendering"
-    '("libparted" "set-flag" "/dev/sda" "1" "esp" "on")
-    (find-command "set-flag" (esp-partition-commands)))
-
-  (test-equal "mkpart rendering"
-    '("libparted" "mkpart" "/dev/sda" "1" "2048" "1050623" "ext4")
-    (find-command "mkpart" (esp-partition-commands)))
-
-  (test-equal "set-name rendering"
-    '("libparted" "set-name" "/dev/sda" "1" "root-part-1")
-    (find-command "set-name" (esp-partition-commands)))
-
-  (test-equal "set-name carries a non-Latin GPT partition name verbatim"
-    '("libparted" "set-name" "/dev/sda" "1" "マンゴー") ; Japanese, mango (mangoo)
-    (find-command "set-name"
-                  (operations->commands
-                   (compile-operations
-                    (build-table
-                     (build-spec 1 2048 1050623 'name "マンゴー"))))))
-
-  (test-assert "partition-spec rejects a name outside the Basic Multilingual Plane"
-    (guard (exn ((field-type-violation? exn) #t))
-      (build-spec 1 2048 1050623 'name "\U01F34E") ; red apple emoji, U+1F34E
-      #f))
-
-  (test-equal "set-system rendering"
-    '("libparted" "set-system" "/dev/sda" "1" "ext4")
-    (find-command "set-system" (esp-partition-commands)))
-
-  (test-equal "commit rendering"
-    '("libparted" "commit" "/dev/sda")
-    (find-command "commit" (esp-partition-commands))))
 
 (test-group "field sanitisers"
   (test-error "overlapping partition list raises &partition-order-violation"
@@ -181,73 +94,240 @@
 
   (test-assert "&partition-order-violation carries the offending pair"
     (guard (exn ((partition-order-violation? exn)
-                 (and (partition-spec? (partition-order-violation-prior exn))
-                      (partition-spec? (partition-order-violation-current exn))
-                      (= 1 (partition-spec-number
+                 (and (= 1 (partition-spec-number
                             (partition-order-violation-prior exn)))
                       (= 2 (partition-spec-number
                             (partition-order-violation-current exn))))))
       (build-table
        (build-spec 1 2048 1050623)
        (build-spec 2 524288 2097151))
-      #f)))
+      #f))
 
-(test-group "commit-partitions!"
-  (test-assert "non destroy? runtime is not authorized to perform destructive operations"
-    (call-with-mock-state
-      (lambda (state)
-        (guard (exn ((destructive-operation-refused? exn)
-                     (and (string=? "/dev/sda"
-                                    (destructive-operation-refused-device exn))
-                          (null? (mock-state-replay state)))))
-          (commit-partitions! (build-table) (mock-runtime state))
+  (test-error "a layout may not use the pending name prefix"
+    #t
+    (build-spec 1 2048 4095 #:name (pending-partition-name 1)))
+
+  (test-assert "pending names are recognised"
+    (and (pending-partition-name? (pending-partition-name 12))
+         (not (pending-partition-name? "root")))))
+
+(test-group "table-edits->command"
+  (test-equal "renders edits with the parted(8) vocabulary"
+    '("libparted" "commit" "/dev/sda"
+      "mklabel gpt"
+      "mkpart 1 \"partisan-pending-1\" \"fat32\" 2048 4095 set:esp"
+      "name 1 \"esp\""
+      "set 1 boot on"
+      "rm 2"
+      "disk_set pmbr_boot on")
+    (table-edits->command
+     "/dev/sda"
+     `((label)
+       (add ,(build-spec 1 2048 4095 #:flags '(esp)
+                         #:filesystem-type-name "fat32"))
+       (set-name 1 "esp")
+       (set-flag 1 boot)
+       (delete 2)
+       (set-pmbr-boot #t)))))
+
+(test-group "read-partition-table"
+  (test-equal "the observation carries the sector size of the medium"
+    '(512 4096)
+    (list (call-with-image (* 8 %mebibyte) "sector-512"
+            (lambda (file)
+              (table-observation-sector-size (read-partition-table file))))
+          (call-with-image (* 8 %mebibyte) "sector-4096"
+            (lambda (file)
+              (with-environment-variable "PARTED_SECTOR_SIZE" "4096"
+                (lambda ()
+                  (table-observation-sector-size
+                   (read-partition-table file))))))))
+
+  (test-equal "a zeroed file has no label"
+    #f
+    (call-with-image (* 8 %mebibyte) "blank"
+      (lambda (file)
+        (table-observation-label (read-partition-table file)))))
+
+  (unless (zero? (geteuid))
+    (test-assert "an unreadable file raises &unreadable-device"
+      (call-with-image (* 8 %mebibyte) "unreadable"
+        (lambda (file)
+          (chmod file #o200)
+          (guard (exception ((unreadable-device? exception)
+                             (string=? file
+                                       (unreadable-device-device exception))))
+            (read-partition-table file)
+            #f))))))
+
+(test-group "commit-partition-table!"
+  (test-equal "a new label with partitions reads back with pending names"
+    `("gpt"
+      ((1 "partisan-pending-1" 2048 4095 (boot esp))
+       (2 "partisan-pending-2" 4096 8191 ())))
+    (call-with-image (* 8 %mebibyte) "new"
+      (lambda (file)
+        (commit-partition-table!
+         file
+         `((label)
+           (add ,(build-spec 1 2048 4095 #:flags '(esp)
+                             #:filesystem-type-name "fat32"))
+           (add ,(build-spec 2 4096 8191)))
+         ignore-reread)
+        (define table (read-partition-table file))
+        (list (table-observation-label table) (partition-tuples table)))))
+
+  (test-equal "renames, flags and pmbr_boot edit the existing table"
+    '(((1 "esp" 2048 4095 (boot esp))
+       (2 "μήλο" 4096 8191 (legacy-boot)))
+      #t)
+    (call-with-image (* 8 %mebibyte) "edit"
+      (lambda (file)
+        (commit-partition-table!
+         file
+         `((label)
+           (add ,(build-spec 1 2048 4095 #:flags '(esp)
+                             #:filesystem-type-name "fat32"))
+           (add ,(build-spec 2 4096 8191)))
+         ignore-reread)
+        (commit-partition-table!
+         file
+         '((set-name 1 "esp")
+           (set-name 2 "μήλο")
+           (set-flag 2 legacy-boot)
+           (set-pmbr-boot #t))
+         ignore-reread)
+        (define table (read-partition-table file))
+        (list (partition-tuples table)
+              (table-observation-pmbr-boot? table)))))
+
+  (test-equal "a rename clears the rest of the former name"
+    (name-field "esp")
+    (call-with-image (* 8 %mebibyte) "rename"
+      (lambda (file)
+        (commit-partition-table!
+         file `((label) (add ,(build-spec 1 2048 4095))) ignore-reread)
+        (commit-partition-table! file '((set-name 1 "esp")) ignore-reread)
+        (first-entry-name-field file))))
+
+  (test-equal "a deleted slot is the one libparted gives the next partition"
+    '((1 "partisan-pending-1" 2048 4095 ())
+      (2 "partisan-pending-2" 10240 12287 ())
+      (3 "partisan-pending-3" 8192 10239 ()))
+    (call-with-image (* 8 %mebibyte) "slot"
+      (lambda (file)
+        (commit-partition-table!
+         file
+         `((label)
+           (add ,(build-spec 1 2048 4095))
+           (add ,(build-spec 2 4096 8191))
+           (add ,(build-spec 3 8192 10239)))
+         ignore-reread)
+        (commit-partition-table!
+         file
+         `((delete 2)
+           (add ,(build-spec 2 10240 12287)))
+         ignore-reread)
+        (partition-tuples (read-partition-table file)))))
+
+  (test-assert "adding a partition whose number is not the free slot raises"
+    (call-with-image (* 8 %mebibyte) "unreachable"
+      (lambda (file)
+        (guard (exn ((parted-error? exn) #t))
+          (commit-partition-table!
+           file
+           `((label) (add ,(build-spec 2 2048 4095)))
+           ignore-reread)
           #f))))
 
-  (test-equal "dry-run trace equals the rendered operation list"
-    '(("libparted" "mklabel" "/dev/sda" "gpt")
-      ("libparted" "mkpart" "/dev/sda" "1" "2048" "1050623" "ext4")
-      ("libparted" "set-name" "/dev/sda" "1" "root-part-1")
-      ("libparted" "set-system" "/dev/sda" "1" "ext4")
-      ("libparted" "set-flag" "/dev/sda" "1" "esp" "on")
-      ("libparted" "commit" "/dev/sda")
-      ("blockdev" "--rereadpt" "/dev/sda"))
-    (call-with-mock-state
-      (lambda (state)
-        (commit-partitions!
-         (build-table (build-spec 1 2048 1050623 'flags '(esp)))
-         (dry-run-runtime state))
-        (mock-state-replay state))))
+  (test-assert "a failed commit leaves the medium unchanged"
+    (call-with-image (* 8 %mebibyte) "atomic"
+      (lambda (file)
+        (guard (exn ((parted-error? exn)
+                     (not (table-observation-label
+                           (read-partition-table file)))))
+          (commit-partition-table!
+           file
+           `((label)
+             (add ,(build-spec 1 2048 4095))
+             (add ,(build-spec 3 4096 8191)))
+           ignore-reread)
+          #f))))
 
-  (test-equal "dry-run trace of a 1 TB Guix system layout"
-    '(("libparted" "mklabel" "/dev/nvme0n1" "gpt")
+  (test-assert "editing a file with no GPT raises"
+    (call-with-image (* 8 %mebibyte) "no-gpt"
+      (lambda (file)
+        (guard (exn ((parted-error? exn) #t))
+          (commit-partition-table! file '((set-name 1 "x")) ignore-reread)
+          #f))))
+
+  (test-equal "REREAD is not called for regular files"
+    "gpt"
+    (call-with-image (* 8 %mebibyte) "reread"
+      (lambda (file)
+        (commit-partition-table!
+         file '((label))
+         (lambda (device)
+           (error "REREAD called for" device)))
+        (table-observation-label (read-partition-table file))))))
+
+(define %tebibyte (* 1024 1024 1024 1024))
+
+(define* (build-sized-gpt size #:key (sector-size 512))
+  (gpt (name "sized-gpt") (device "/dev/sda")
+       (size size)
+       (sector-size sector-size)
+       (partitions
+        (list (partition (name "esp") (number 1) (size (* 512 %mebibyte))
+                         (filesystem-type-name "fat32"))
+              (partition (name "root") (number 2) (size 'remaining)
+                         (filesystem-type-name "ext4"))))))
+
+(define (commit-and-read-back file self sector-size)
+  (commit-partition-table!
+   file
+   (cons '(label)
+         (map (lambda (spec) (list 'add spec))
+              (gpt-partition-specs self sector-size)))
+   ignore-reread)
+  (map (match-lambda ((number _ start end _) (list number start end)))
+       (partition-tuples (read-partition-table file))))
+
+(test-group "medium size"
+  (test-equal "an 8 TiB medium of 512-byte sectors holds a partition past \
+sector 2^32"
+    '((1 2048 1050623) (2 1050624 17179867135))
+    (call-with-image (* 8 %tebibyte) "large-512"
+      (lambda (file)
+        (commit-and-read-back file (build-sized-gpt (* 8 %tebibyte)) 512))))
+
+  (test-equal "an 8 TiB medium of 4096-byte sectors gives the same \
+partitions"
+    '((1 2048 1050623) (2 1050624 17179867135))
+    (call-with-image (* 8 %tebibyte) "large-4096"
+      (lambda (file)
+        (with-environment-variable "PARTED_SECTOR_SIZE" "4096"
+          (lambda ()
+            (commit-and-read-back
+             file
+             (build-sized-gpt (* 8 %tebibyte) #:sector-size 4096)
+             4096))))))
+
+  (test-equal "a 3 MiB medium holds a 1 MiB 'remaining partition"
+    '((1 2048 4095))
+    (call-with-image (* 3 %mebibyte) "small"
+      (lambda (file)
+        (commit-and-read-back
+         file
+         (gpt (name "small-gpt") (device "/dev/sda") (size (* 3 %mebibyte))
+              (partitions
+               (list (partition (name "root") (number 1) (size 'remaining)
+                                (filesystem-type-name "ext4")))))
+         512)))))
       ;; 512 MiB FAT32 EFI System Partition
-      ("libparted" "mkpart" "/dev/nvme0n1" "1" "2048" "1050623" "fat32")
-      ("libparted" "set-name" "/dev/nvme0n1" "1" "esp")
-      ("libparted" "set-system" "/dev/nvme0n1" "1" "fat32")
-      ("libparted" "set-flag" "/dev/nvme0n1" "1" "esp" "on")
-      ("libparted" "set-flag" "/dev/nvme0n1" "1" "boot" "on")
       ;; 50 GiB ext4 /
-      ("libparted" "mkpart" "/dev/nvme0n1" "2" "1050624" "105908223" "ext4")
-      ("libparted" "set-name" "/dev/nvme0n1" "2" "system")
-      ("libparted" "set-system" "/dev/nvme0n1" "2" "ext4")
       ;; 100 GiB ext4 /var
-      ("libparted" "mkpart" "/dev/nvme0n1" "3" "105908224" "315623423" "ext4")
-      ("libparted" "set-name" "/dev/nvme0n1" "3" "var")
-      ("libparted" "set-system" "/dev/nvme0n1" "3" "ext4")
       ;; 16 GiB swap area
-      ("libparted" "mkpart" "/dev/nvme0n1" "4" "315623424" "349177855"
-       "linux-swap(v1)")
-      ("libparted" "set-name" "/dev/nvme0n1" "4" "swap")
-      ("libparted" "set-system" "/dev/nvme0n1" "4" "linux-swap(v1)")
       ;; The rest is ext4 /home
-      ("libparted" "mkpart" "/dev/nvme0n1" "5" "349177856" "1953124966" "ext4")
-      ("libparted" "set-name" "/dev/nvme0n1" "5" "home")
-      ("libparted" "set-system" "/dev/nvme0n1" "5" "ext4")
-      ("libparted" "commit" "/dev/nvme0n1")
-      ("blockdev" "--rereadpt" "/dev/nvme0n1"))
-    (call-with-mock-state
-      (lambda (state)
-        (commit-partitions! %guix-system-table (dry-run-runtime state))
-        (mock-state-replay state)))))
 
 (test-end "parted")

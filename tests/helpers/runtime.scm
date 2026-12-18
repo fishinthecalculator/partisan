@@ -22,18 +22,16 @@
   (lambda (_) (values 0 stdout "")))
 
 (define* (destroy-mock state #:key (capture-returns (capture-yields ""))
-                       (force? #f) (root-mount "/mnt"))
-  "Return a mock runtime recording into STATE that allows destructive
-operations."
+                       (root-mount "/mnt"))
+  "Return a mock runtime recording into STATE whose captures return what
+CAPTURE-RETURNS returns."
   (runtime
    (inherit (mock-runtime state #:capture-returns capture-returns))
-   (root-mount root-mount)
-   (destroy? #t)
-   (force? force?)))
+   (root-mount root-mount)))
 
 (define (blkid-of device)
   "Return the blkid command that probes DEVICE."
-  (list "blkid" "-o" "export" device))
+  (list "blkid" "-p" "-o" "export" device))
 
 (define (called? state command)
   "Return #t when COMMAND appears among STATE's recorded calls."

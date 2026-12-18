@@ -2,7 +2,6 @@
 ;;; Copyright © 2026 Giacomo Leidi <therewasa@fishinthecalculator.me>
 
 (define-module (partisan topology)
-  #:use-module (partisan discovery)
   #:use-module (partisan errors)
   #:use-module (partisan schema)
   #:use-module (partisan schema fields)
@@ -31,16 +30,15 @@
             topo-sort
             walk
 
-            invariant
-            invariant?
-            invariant-name
-            invariant-procedure
+            validate-layout)
+  #:re-export (invariant
+               invariant?
+               invariant-name
+               invariant-procedure
 
-            define-invariant
+               define-invariant
 
-            fold-invariants
-
-            validate-layout))
+               fold-invariants))
 
 (define-schema <layout> layout
   make-layout layout?
@@ -207,12 +205,12 @@ cycle."
   (make-exception
    (make-unknown-walk-mode mode)
    (make-exception-with-message
-    (format #f "mode ~s is not one of 'create, 'mount, 'unmount" mode))
+    (format #f "mode ~s is not one of 'mount, 'unmount" mode))
    (make-exception-with-origin 'partisan)))
 
 (define (mode->action mode)
   (match mode
-    ((or 'create 'mount 'unmount)
+    ((or 'mount 'unmount)
      (lambda (strategy)
        (storage-actions-ref strategy mode (const *unspecified*))))
     (_
@@ -251,7 +249,7 @@ order, reversed for @code{'unmount}.  Return the last action's value."
     (define rt (if (runtime-dry-run? runtime)
                    runtime
                    (tool-checking-runtime-wrapper
-                    runtime (storage-tools-ref strategy mode))))
+                    runtime (storage-record-tools strategy node mode))))
     (procedure node rt))
   (define (run-nodes remaining last)
     (match remaining
@@ -263,43 +261,6 @@ order, reversed for @code{'unmount}.  Return the last action's value."
 ;;;
 ;;; Cross-tree invariants.
 ;;;
-
-(define-record-type* <invariant> invariant
-  make-invariant invariant?
-  (name      invariant-name)
-  (procedure invariant-procedure))
-
-(define-syntax define-invariant
-  (lambda (stx)
-    "Bind VARIABLE to an @code{<invariant>} named after it, with BODY as its
-procedure."
-    (syntax-case stx ()
-      ((_ variable body)
-       #'(define variable
-           (invariant
-            (name 'variable)
-            (procedure body)))))))
-
-(define (storage-type-modules)
-  (all-modules
-   (map (lambda (root) (cons root %partisan-storage-path-pattern))
-        (%partisan-storage-path))
-   #:warn
-   (lambda (file exception)
-     (format (current-error-port)
-             "partisan: failed to load ~a: ~s~%"
-             file exception))))
-
-(define (fold-invariants procedure init)
-  "Call (PROCEDURE INVARIANT RESULT) for each @code{<invariant>} exported by
-the modules in @code{%partisan-storage-path}, starting from INIT."
-  (fold-module-public-variables
-   (lambda (value result)
-     (if (invariant? value)
-         (procedure value result)
-         result))
-   init
-   (storage-type-modules)))
 
 ;;;
 ;;; Layout validation.

@@ -24,8 +24,7 @@ SUFFIXES = .scm .go
 .scm.go:
 	$(AM_V_GEN)$(top_builddir)/pre-inst-env $(GUILE_TOOLS) compile $(GUILE_TARGET) $(GUILE_WARNINGS) -o "$@" "$<"
 
-SOURCES = partisan/parted/operations.scm \
-          partisan/parted/errors.scm \
+SOURCES = partisan/parted/errors.scm \
           partisan/parted.scm \
           partisan/topology/errors.scm \
           partisan/topology.scm \
@@ -45,6 +44,7 @@ SOURCES = partisan/parted/operations.scm \
           partisan/tools/xfsprogs.scm \
           partisan/tools/btrfs-progs.scm \
           partisan/tools/dosfstools.scm \
+          partisan/plan.scm \
           partisan/types/disk.scm \
           partisan/types/partition.scm \
           partisan/types/gpt/errors.scm \

@@ -2,6 +2,7 @@
 ;;; Copyright © 2026 Giacomo Leidi <therewasa@fishinthecalculator.me>
 
 (define-module (tests types btrfs)
+  #:use-module (partisan plan)
   #:use-module (partisan runtime)
   #:use-module (partisan schema)
   #:use-module (partisan schema fields)
@@ -46,6 +47,36 @@
        (values show-exit "" ""))
       (_ (values 0 "" "")))))
 
+(define (path-absent-execs command)
+  (match command
+    (("test" "-e" _) 1)
+    (_ 0)))
+
+(define (mountinfo-reader mountinfo)
+  (match-lambda
+    ("/proc/self/mountinfo" mountinfo)
+    (_ #f)))
+
+(define (isolated-observation mountinfo)
+  (define isolated (make-variable #f))
+  (receive (state) (mock-state)
+    (plan-subvolume (build-subvolume)
+                    (runtime
+                     (inherit (mock-runtime state
+                                            #:read-file-returns
+                                            (mountinfo-reader mountinfo)
+                                            #:capture-returns
+                                            (create-captures #:show-exit 0)))
+                     (isolate (lambda (thunk)
+                                (variable-set! isolated #t)
+                                (thunk)))))
+    (list (variable-ref isolated) (mock-state-replay state))))
+
+(define* (plan-subvolume self runtime #:optional (context (plan-context)))
+  (receive (steps context)
+      ((storage-specs-ref btrfs-subvolume-storage 'plan) self context runtime)
+    steps))
+
 (test-begin "types/btrfs")
 
 (test-group "schema"
@@ -86,97 +117,163 @@
       (list (btrfs-subvolume-path subvolume)
             (btrfs-subvolume-mount-options subvolume)))))
 
-(test-group "create"
-  (test-equal "destroy? runtime mounts, probes, creates, unmounts"
-    '(("mktemp" "-d")
-      ("mount" "-t" "btrfs" "-o" "subvolid=5"
-       "/dev/sda2" "/tmp/partisan-test-scratch")
-      ("btrfs" "subvolume" "show" "/tmp/partisan-test-scratch/@home")
-      ("btrfs" "subvolume" "create" "/tmp/partisan-test-scratch/@home")
-      ("umount" "/tmp/partisan-test-scratch"))
+(test-group "plan"
+  (test-equal "a missing subvolume is looked for read-only, then created"
+    '(((create))
+      (("mktemp" "-d")
+       ("mount" "-t" "btrfs" "-o" "ro,nologreplay,subvolid=5"
+        "/dev/sda2" "/tmp/partisan-test-scratch")
+       ("btrfs" "subvolume" "show" "/tmp/partisan-test-scratch/@home")
+       ("test" "-e" "/tmp/partisan-test-scratch/@home")
+       ("umount" "/tmp/partisan-test-scratch")
+       ("rmdir" "/tmp/partisan-test-scratch"))
+      (("mount" "-t" "btrfs" "-o" "subvolid=5"
+        "/dev/sda2" "/tmp/partisan-scratch")
+       ("btrfs" "subvolume" "create" "/tmp/partisan-scratch/@home")
+       ("umount" "/tmp/partisan-scratch")
+       ("rmdir" "/tmp/partisan-scratch")))
     (receive (state) (mock-state)
-      ((storage-actions-ref btrfs-subvolume-storage 'create)
-       (build-subvolume)
-       (destroy-mock state #:capture-returns (create-captures)))
-      (mock-state-replay state)))
+      (define steps
+        (plan-subvolume (build-subvolume)
+                        (mock-runtime state
+                                      #:exec-returns path-absent-execs
+                                      #:capture-returns (create-captures))))
+      (list (list (map step-kind steps))
+            (mock-state-replay state)
+            (append-map step-commands steps))))
 
   (test-equal "a non-Latin subvolume path and device reach btrfs byte-exact"
-    '(("mktemp" "-d")
-      ("mount" "-t" "btrfs" "-o" "subvolid=5"
-       "/dev/disk/by-label/苹果"          ; Chinese, apple (pingguo)
-       "/tmp/partisan-test-scratch")
-      ("btrfs" "subvolume" "show" "/tmp/partisan-test-scratch/@манго")
-      ("btrfs" "subvolume" "create"
-       "/tmp/partisan-test-scratch/@манго") ; Russian, mango (mango)
-      ("umount" "/tmp/partisan-test-scratch"))
-    (receive (state) (mock-state)
-      ((storage-actions-ref btrfs-subvolume-storage 'create)
-       (build-subvolume #:device "/dev/disk/by-label/苹果"
+    '("btrfs" "subvolume" "create"
+      "/tmp/partisan-scratch/@манго")      ; Russian, mango (mango)
+    (find (lambda (command) (equal? "btrfs" (car command)))
+          (append-map step-commands
+                      (plan-subvolume
+                       (build-subvolume
+                        #:device "/dev/disk/by-label/苹果" ; Chinese, apple
                         #:subvolume-path "@манго")
-       (destroy-mock state #:capture-returns (create-captures)))
-      (mock-state-replay state)))
+                       (mock-runtime (mock-state)
+                                     #:exec-returns path-absent-execs
+                                     #:capture-returns (create-captures))))))
 
-  (test-assert "non destroy? runtime refuses before any side effect"
+  (test-equal "an existing subvolume plans nothing"
+    '()
+    (plan-subvolume (build-subvolume)
+                    (mock-runtime (mock-state)
+                                  #:capture-returns
+                                  (create-captures #:show-exit 0))))
+
+  (test-equal "a directory at the subvolume's path raises \
+&subvolume-path-occupied"
+    '("/dev/sda2" "@home")
+    (guard (exception ((subvolume-path-occupied? exception)
+                       (list (subvolume-path-occupied-device exception)
+                             (subvolume-path-occupied-path exception))))
+      (plan-subvolume (build-subvolume)
+                      (mock-runtime (mock-state)
+                                    #:capture-returns (create-captures)))))
+
+  (test-equal "on a fresh filesystem the subvolume is created unobserved"
+    '((create) ())
     (receive (state) (mock-state)
-      (guard (exn ((destructive-subvolume-creation-refused? exn)
-                   (and (string=? "/dev/sda2"
-                                  (destructive-subvolume-creation-refused-device
-                                   exn))
-                        (string=? "@home"
-                                  (destructive-subvolume-creation-refused-path
-                                   exn))
-                        (null? (mock-state-replay state)))))
-        ((storage-actions-ref btrfs-subvolume-storage 'create)
-         (build-subvolume) (mock-runtime state))
-        #f)))
+      (define steps
+        (plan-subvolume (build-subvolume) (mock-runtime state)
+                        (context-mark-fresh (plan-context) "/dev/sda2")))
+      (list (map step-kind steps) (mock-state-replay state))))
 
-  (test-equal "idempotent: an existing subvolume is not created again"
-    '(("mktemp" "-d")
-      ("mount" "-t" "btrfs" "-o" "subvolid=5"
+  (test-assert "a failing mktemp raises &command-failed"
+    (guard (exception ((command-failed? exception) #t))
+      (plan-subvolume (build-subvolume)
+                      (mock-runtime (mock-state)
+                                    #:capture-returns
+                                    (create-captures #:mktemp-exit 1)))
+      #f))
+
+  (test-equal "a failing observation mount raises &command-failed"
+    '(("mount" "-t" "btrfs" "-o" "ro,nologreplay,subvolid=5"
        "/dev/sda2" "/tmp/partisan-test-scratch")
-      ("btrfs" "subvolume" "show" "/tmp/partisan-test-scratch/@home")
-      ("umount" "/tmp/partisan-test-scratch"))
+      32
+      ("rmdir" "/tmp/partisan-test-scratch"))
     (receive (state) (mock-state)
-      (parameterize ((current-warning-port (open-output-string)))
-        ((storage-actions-ref btrfs-subvolume-storage 'create)
-         (build-subvolume)
-         (destroy-mock state
-                       #:capture-returns (create-captures #:show-exit 0))))
+      (guard (exception ((command-failed? exception)
+                         (list (command-failed-command exception)
+                               (command-failed-status exception)
+                               (first (mock-state-calls state)))))
+        (plan-subvolume (build-subvolume)
+                        (mock-runtime state
+                                      #:exec-returns
+                                      (match-lambda
+                                        (("mount" . _) 32)
+                                        (command (path-absent-execs command)))
+                                      #:capture-returns (create-captures))))))
+
+  (test-equal "the top level mounted whole is observed where it is"
+    '(("btrfs" "subvolume" "show" "/mnt/@home"))
+    (receive (state) (mock-state)
+      (plan-subvolume (build-subvolume)
+                      (mock-runtime state
+                                    #:read-file-returns
+                                    (mountinfo-reader
+                                     "36 1 8:2 / /mnt rw,relatime shared:1 \
+- btrfs /dev/sda2 rw,space_cache=v2\n")
+                                    #:capture-returns
+                                    (create-captures #:show-exit 0)))
       (mock-state-replay state)))
 
-  (test-assert "the idempotent skip prints a warning"
-    (receive (state) (mock-state)
-      (define warning (open-output-string))
-      (parameterize ((current-warning-port warning))
-        ((storage-actions-ref btrfs-subvolume-storage 'create)
-         (build-subvolume)
-         (destroy-mock state
-                       #:capture-returns (create-captures #:show-exit 0))))
-      (string-contains (get-output-string warning) "skipping")))
+  (test-equal "a subvolume mounted read-write leads to an isolated \
+read-write mount of the top level"
+    '(#t
+      (("mktemp" "-d")
+       ("mount" "-t" "btrfs" "-o" "subvolid=5"
+        "/dev/sda2" "/tmp/partisan-test-scratch")
+       ("btrfs" "subvolume" "show" "/tmp/partisan-test-scratch/@home")
+       ("umount" "/tmp/partisan-test-scratch")
+       ("rmdir" "/tmp/partisan-test-scratch")))
+    (isolated-observation
+     "36 1 8:2 /@root / rw,relatime shared:1 - btrfs /dev/sda2 rw\n"))
 
-  (test-equal "force? creates without probing"
-    '(("mktemp" "-d")
-      ("mount" "-t" "btrfs" "-o" "subvolid=5"
-       "/dev/sda2" "/tmp/partisan-test-scratch")
-      ("btrfs" "subvolume" "create" "/tmp/partisan-test-scratch/@home")
-      ("umount" "/tmp/partisan-test-scratch"))
-    (receive (state) (mock-state)
-      ((storage-actions-ref btrfs-subvolume-storage 'create)
-       (build-subvolume)
-       (destroy-mock state
-                     #:capture-returns (create-captures #:show-exit 0)
-                     #:force? #t))
-      (mock-state-replay state)))
+  (test-equal "a top level whose subvolume path is mounted over is \
+observed in isolation"
+    #t
+    (car (isolated-observation
+          "36 1 8:2 / /mnt rw shared:1 - btrfs /dev/sda2 rw
+37 36 0:40 / /mnt/@home rw shared:2 - tmpfs none rw\n")))
 
-  (test-assert "a failing mktemp raises &temporary-directory-creation-failed"
-    (guard (exn ((temporary-directory-creation-failed? exn)
-                 (string=? "/dev/sda2"
-                           (temporary-directory-creation-failed-device exn))))
-      ((storage-actions-ref btrfs-subvolume-storage 'create)
-       (build-subvolume)
-       (destroy-mock (mock-state)
-                     #:capture-returns (create-captures #:mktemp-exit 1)))
-      #f)))
+  (test-equal "a mount listed before the top level still hides it"
+    #t
+    (car (isolated-observation
+          "37 36 0:40 / /mnt/@home rw shared:2 - tmpfs none rw
+36 1 8:2 / /mnt rw shared:1 - btrfs /dev/sda2 rw\n")))
+
+  (test-equal "a mount whose parent is another mount does not hide the top level"
+    #f
+    (car (isolated-observation
+          "36 1 8:2 / /mnt rw shared:1 - btrfs /dev/sda2 rw
+37 36 0:40 / /mnt/@root rw shared:2 - tmpfs none rw
+38 1 0:41 / /mnt/@home rw shared:3 - tmpfs none rw\n")))
+
+  (test-equal "a read-only mounted file system gets a read-only mount"
+    '(#f "ro,nologreplay,subvolid=5")
+    (match (isolated-observation
+            "36 1 8:2 /@root / ro shared:1 - btrfs /dev/sda2 ro\n")
+      ((isolated? (_ ("mount" "-t" "btrfs" "-o" options . _) . _))
+       (list isolated? options))))
+
+  (test-equal "the device is matched through its resolved link"
+    '(("btrfs" "subvolume" "show" "/mnt/@home"))
+    (receive (state) (mock-state)
+      (plan-subvolume (build-subvolume #:device "/dev/disk/by-id/ata-mango")
+                      (mock-runtime state
+                                    #:read-file-returns
+                                    (mountinfo-reader
+                                     "36 1 8:2 / /mnt rw shared:1 \
+- btrfs /dev/sda2 rw\n")
+                                    #:resolve-path-returns
+                                    (match-lambda
+                                      ("/dev/disk/by-id/ata-mango" "/dev/sda2")
+                                      (path path))
+                                    #:capture-returns
+                                    (create-captures #:show-exit 0)))
+      (mock-state-replay state))))
 
 (test-group "mount"
   (test-equal "synthesizes subvol= and rebases under runtime-root-mount"

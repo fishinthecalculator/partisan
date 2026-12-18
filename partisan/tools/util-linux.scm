@@ -2,6 +2,7 @@
 ;;; Copyright © 2026 Giacomo Leidi <therewasa@fishinthecalculator.me>
 
 (define-module (partisan tools util-linux)
+  #:use-module ((partisan errors) #:select (unreadable-device-error))
   #:use-module (partisan runtime)
   #:use-module (json)
   #:use-module (ice-9 match)
@@ -67,11 +68,14 @@
 
 (define (blkid-fields runtime device)
   "Return the fields @command{blkid -o export} reports for DEVICE as an
-alist of strings, or @code{#f} when DEVICE has no signature."
+alist of strings, or @code{#f} when DEVICE has no signature.  Raise
+@code{&unreadable-device} when RUNTIME can't read DEVICE."
   (define (output->pairs stdout)
     (define pairs (filter-map blkid-variable->pair
                               (string-split (or stdout "") #\newline)))
     (and (pair? pairs) pairs))
+  (unless ((runtime-readable? runtime) device)
+    (raise-exception (unreadable-device-error device)))
   (receive (exit stdout stderr)
       ((runtime-capture runtime) "blkid" "-o" "export" device)
     (and (eqv? exit 0)
@@ -112,23 +116,20 @@ string, to an integer, or @code{#f} when it is neither."
   "Return VALUE when it is a string, otherwise @code{#f}."
   (and (string? value) value))
 
-(define (lsblk-sectors start size logical-sector-size)
-  "Return the inclusive @code{(FIRST . LAST)} sectors of size
-LOGICAL-SECTOR-SIZE for START, in 512-byte units, and SIZE, in bytes."
-  (define (sectors start size)
-    (define start-sector (quotient (* start 512) logical-sector-size))
-    (cons start-sector
-          (+ start-sector (quotient size logical-sector-size) -1)))
+(define (lsblk-sectors start size)
+  "Return the inclusive @code{(FIRST . LAST)} 512-byte sectors of a
+partition lsblk reports at START, in 512-byte sectors, with SIZE bytes.
+They are the unit of the start-sector and end-sector fields of
+@code{<partition>}, whatever the logical sector size of the device."
   (if (and start size)
-      (sectors start size)
+      (cons start (+ start (quotient size 512) -1))
       (cons #f #f)))
 
 (define (block-device-sectors device)
   "Return a @code{(FIRST . LAST)} pair of DEVICE's first and last
-inclusive sector in its logical-sector units."
+inclusive 512-byte sector."
   (lsblk-sectors (as-integer (block-device-start device))
-                 (as-integer (block-device-size device))
-                 (or (as-integer (block-device-log-sec device)) 512)))
+                 (as-integer (block-device-size device))))
 
 (define (block-device-child-list device)
   "Return DEVICE's children as a list of @code{block-device} records,
@@ -139,7 +140,8 @@ or the empty list when it has none."
 (define* (lsblk-command columns #:optional (devices '()))
   "Return the @command{lsblk} argv listing COLUMNS (a comma separated
 string) for DEVICES, or every block device when DEVICES is empty."
-  (append (list "lsblk" "--json" "--bytes" "--paths" "--output" columns)
+  (append (list "lsblk" "--json" "--bytes" "--paths" "--tree=PATH"
+                "--output" columns)
           devices))
 
 (define-json-type <lsblk-report>

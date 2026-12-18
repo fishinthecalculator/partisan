@@ -3,23 +3,33 @@
 
 (define-module (partisan runtime)
   #:use-module (partisan errors)
+  #:use-module ((partisan parted)
+                #:select (commit-partition-table!
+                          read-partition-table
+                          table-edits->command
+                          table-observation))
   #:use-module (partisan utils)
   #:use-module (guix-lib guix records)
-  #:use-module (fibers)
-  #:use-module (fibers channels)
   #:use-module (ice-9 exceptions)
   #:use-module (ice-9 format)
   #:use-module (ice-9 match)
+  #:use-module (ice-9 receive)
   #:use-module (ice-9 textual-ports)
   #:use-module (srfi srfi-1)
+  #:use-module (system foreign)
+  #:use-module (system foreign-library)
   #:export (runtime
             runtime?
             runtime-exec
             runtime-capture
             runtime-root-mount
             runtime-dry-run?
-            runtime-destroy?
-            runtime-force?
+            runtime-read-file
+            runtime-read-partition-table
+            runtime-commit-partition-table
+            runtime-resolve-path
+            runtime-readable?
+            runtime-isolate
 
             local-runtime
             mock-runtime
@@ -32,6 +42,12 @@
             missing-tools?
             missing-tools-tools
             missing-tools-error
+
+            &isolation-failed
+            make-isolation-failed
+            isolation-failed?
+            isolation-failed-reason
+            isolation-error
 
             tool-checking-runtime-wrapper
 
@@ -77,13 +93,25 @@
   ;; The frontend sets this to #t only after explicit consent by the user
   ;; (or the user supplied --yes for unattended runs). Filesystem type specific
   ;; procedures must consult it before issuing destructive commands.
-  (destroy? runtime-destroy?
-            (default #f))
+  (read-file runtime-read-file
+             (default read-file))
 
   ;; Whether the current run must re-apply destructive operations even when
   ;; the device already matches the layout.
-  (force? runtime-force?
-          (default #f)))
+  (read-partition-table runtime-read-partition-table
+                        (default read-partition-table))
+
+  (commit-partition-table runtime-commit-partition-table
+                          (default local-commit-partition-table))
+
+  (resolve-path runtime-resolve-path
+                (default resolve-path))
+
+  (readable? runtime-readable?
+             (default (const #t)))
+
+  (isolate runtime-isolate
+           (default (lambda (thunk) (thunk)))))
 
 ;; Local runtime: run commands in the current system
 
@@ -101,66 +129,146 @@
   (force-output (current-error-port))
 
   (define stdout-pipe (pipe))
-  (define stderr-pipe (pipe))
-
   (define stdout-input-port (car stdout-pipe))
   (define stdout-output-port (cdr stdout-pipe))
 
-  (define stderr-input-port (car stderr-pipe))
-  (define stderr-output-port (cdr stderr-pipe))
+  (define stderr-port
+    (mkstemp (string-append (or (getenv "TMPDIR") "/tmp")
+                            "/partisan-stderr-XXXXXX")))
+  (delete-file (port-filename stderr-port))
 
   (define pid
     (spawn (first command) command
            #:output stdout-output-port
-           #:error stderr-output-port))
+           #:error stderr-port))
   ;; Close the write ends in this process and release them.
   (close-port stdout-output-port)
-  (close-port stderr-output-port)
-
   ;; Suspendable ports return EAGAIN only if the file descriptor is non
   ;; blocking, otherwise they block the whole OS thread.
-  (set-port-nonblocking! stdout-input-port)
-  (set-port-nonblocking! stderr-input-port)
 
   ;; Decode child output as UTF-8, not with the locale's encoding.
   (set-port-encoding! stdout-input-port "UTF-8")
-  (set-port-encoding! stderr-input-port "UTF-8")
+  (set-port-encoding! stderr-port "UTF-8")
 
-  (match (run-fibers
+  (define stdout (get-string-all stdout-input-port))
+  (close-port stdout-input-port)
+  (define status (cdr (waitpid pid)))
+
+  (seek stderr-port 0 SEEK_SET)
+  (define stderr (get-string-all stderr-port))
+  (close-port stderr-port)
+
+  (values (status:exit-val status) stdout stderr))
+
+(define %reread-attempts 16)
+
+(define (local-reread-partition-table device)
+  (define (poll remaining)
+    (or (<= remaining 0)
+        (eqv? 0 (local-exec "blockdev" "--rereadpt" device))
+        (poll (- remaining 1))))
+  (unless (string-prefix? "/dev/loop" device)
+    (poll %reread-attempts))
+  (local-exec "udevadm" "settle"))
+
+(define (local-commit-partition-table device edits)
+  (commit-partition-table! device edits local-reread-partition-table))
+
+(define %clone-newns #x00020000)
+(define %ms-rec #x4000)
+(define %ms-private #x40000)
+
+(define unshare
+  (foreign-library-function #f "unshare"
+                            #:return-type int
+                            #:arg-types (list int)
+                            #:return-errno? #t))
+
+(define mount-system-call
+  (foreign-library-function #f "mount"
+                            #:return-type int
+                            #:arg-types (list '* '* '* unsigned-long '*)
+                            #:return-errno? #t))
+
+(define (check-system-call name status errno)
+  (unless (zero? status)
+    (raise-exception
+     (isolation-error (format #f "~a: ~a" name (strerror errno))))))
+
+(define (unshare-mount-namespace)
+  (receive (status errno) (unshare %clone-newns)
+    (check-system-call "unshare" status errno))
+  (receive (status errno)
+      (mount-system-call %null-pointer (string->pointer "/") %null-pointer
+                         (logior %ms-rec %ms-private) %null-pointer)
+    (check-system-call "mount" status errno)))
+
+(define (exception->text exception)
+  (match exception
+    ((? isolation-failed?) (isolation-failed-reason exception))
+    ((? exception-with-message?)
+     (string-join
+      (cons (exception-message exception)
+            (if (exception-with-irritants? exception)
+                (map (lambda (irritant) (format #f "~s" irritant))
+                     (exception-irritants exception))
+                '()))
+      " "))
+    (_ (format #f "~s" exception))))
+
+(define (run-isolated-child thunk port)
+  (with-exception-handler
+      (lambda (exception) (primitive-_exit 1))
+    (lambda ()
+      (define reply
+        (with-exception-handler
+            (lambda (exception) (list 'error (exception->text exception)))
           (lambda ()
-            (define out-ch (make-channel))
-            (define err-ch (make-channel))
-            (spawn-fiber
-             (lambda ()
-               (put-message out-ch
-                            (get-string-all (car stdout-pipe)))))
-            (spawn-fiber
-             (lambda ()
-               (put-message err-ch
-                            (get-string-all (car stderr-pipe)))))
-            (cons (get-message out-ch)
-                  (get-message err-ch)))
-          #:drain? #t
-          #:install-suspendable-ports? #t)
-    ((stdout . stderr)
-     (close-port stdout-input-port)
-     (close-port stderr-input-port)
-     (values (status:exit-val (cdr (waitpid pid)))
-             stdout
-             stderr))))
+            (unshare-mount-namespace)
+            (list 'value (thunk)))
+          #:unwind? #t))
+      (set-port-encoding! port "UTF-8")
+      (write reply port)
+      (force-output port)
+      (primitive-_exit 0))
+    #:unwind? #t))
+
+(define (collect-isolated-reply pid port)
+  (set-port-encoding! port "UTF-8")
+  (define reply (read port))
+  (close-port port)
+  (define status (cdr (waitpid pid)))
+  (match reply
+    (('value value) value)
+    (('error text) (raise-exception (isolation-error text)))
+    (_ (raise-exception
+        (isolation-error
+         (format #f "the isolated process ended with status ~a \
+without a reply" (or (status:exit-val status)
+                     (status:term-sig status))))))))
+
+(define (local-isolate thunk)
+  (force-output (current-output-port))
+  (force-output (current-error-port))
+  (define channel (pipe))
+  (define input (car channel))
+  (define output (cdr channel))
+  (match (primitive-fork)
+    (0 (close-port input)
+       (run-isolated-child thunk output))
+    (pid (close-port output)
+         (collect-isolated-reply pid input))))
 
 (define* (local-runtime #:key (root-mount "/mnt")
-                              dry-run?
-                              destroy?
-                              force?)
+                              dry-run?)
   "Return a runtime record that runs commands directly on this machine."
   (runtime
    (exec local-exec)
    (capture local-capture)
+   (isolate local-isolate)
+   (readable? (lambda (path) (access? path R_OK)))
    (root-mount root-mount)
-   (dry-run? dry-run?)
-   (destroy? destroy?)
-   (force? force?)))
+   (dry-run? dry-run?)))
 
 ;;; Mock runtime: records every command executed into a list. For tests.
 
@@ -187,7 +295,13 @@
 
 (define* (mock-runtime state
                        #:key (exec-returns (const 0))
-                       (capture-returns (lambda _ (values 0 "" ""))))
+                       (capture-returns (lambda _ (values 0 "" "")))
+                       (read-file-returns (const #f))
+                       (read-table-returns
+                        (lambda (device)
+                          (table-observation (device device))))
+                       (commit-table-returns (const *unspecified*))
+                       (resolve-path-returns identity))
   "Return a runtime record that records executed and captured commands into
 STATE.
 
@@ -196,7 +310,17 @@ as an integer. It is called with a command represented as a list of strings as
 its first argument.  CAPTURE-RETURNS is a procedure called for each
 @code{capture} call, with the same argument as EXEC-RETURNS, and returns three
 values: @code{EXIT}, @code{STDOUT} and @code{STDERR}. Both default to: noop and
-return @code{0}."
+return @code{0}.  READ-FILE-RETURNS is called with a file name and returns
+its contents or @code{#f}; by default no file is readable, so nothing looks
+mounted or active.
+
+Reading a partition table records @code{(\"libparted\" \"read\" DEVICE)}
+and returns what READ-TABLE-RETURNS returns when called with DEVICE: by
+default a disk with no partition table.  Committing table edits records
+the command @code{table-edits->command} returns for them and calls
+COMMIT-TABLE-RETURNS with the device and the edits.  Resolving a file name
+returns what RESOLVE-PATH-RETURNS returns for it: by default the name
+itself, as if no file were a symbolic link."
   (runtime
    (exec
     (lambda command
@@ -205,30 +329,39 @@ return @code{0}."
    (capture
     (lambda command
       (mock-state-calls-cons! command state)
-      (capture-returns command)))))
+      (capture-returns command)))
+   (read-file read-file-returns)
+   (read-partition-table
+    (lambda (device)
+      (mock-state-calls-cons! (list "libparted" "read" device) state)
+      (read-table-returns device)))
+   (commit-partition-table
+    (lambda (device edits)
+      (mock-state-calls-cons! (table-edits->command device edits) state)
+      (commit-table-returns device edits)))
+   (resolve-path resolve-path-returns)))
 
 (define* (dry-run-runtime state #:key (root-mount "/mnt"))
-  "Return a mock-runtime that records into STATE, has the authority to run
-destructive operations, and runs in dry-run mode."
+  "Return a mock-runtime that records into STATE and runs in dry-run mode."
   (runtime
    (inherit (mock-runtime state))
    (root-mount root-mount)
-   (destroy? #t)
    (dry-run? #t)))
 
 ;;;
 ;;; Missing-tools.
 ;;;
 
+(define (command-on-path? command)
+  (any (lambda (directory)
+         (define file (string-append directory "/" command))
+         (and (access? file X_OK)
+              (eq? 'regular (stat:type (stat file)))))
+       (parse-path (or (getenv "PATH") ""))))
+
 (define (missing-commands commands)
   "Return the subset of COMMANDS not found on @code{$PATH}."
-  (filter
-   (lambda (tool)
-     (not (zero?
-           (status:exit-val
-            (system* "sh" "-c"
-                     (string-append "command -v " tool " >/dev/null 2>&1"))))))
-   commands))
+  (remove command-on-path? commands))
 
 (define-exception-type &missing-tools &partisan-error
   make-missing-tools missing-tools?
@@ -242,6 +375,19 @@ found on @code{PATH}, or for an action that invoked an undeclared tool."
    (make-exception-with-message
     (format #f "required command~p not found on PATH: ~a"
             (length tools) (string-join tools ", ")))
+   (make-exception-with-origin 'partisan)))
+
+(define-exception-type &isolation-failed &partisan-error
+  make-isolation-failed isolation-failed?
+  (reason isolation-failed-reason))
+
+(define (isolation-error reason)
+  "Return the exception for a call in a private mount namespace that
+failed for REASON, a text."
+  (make-exception
+   (make-isolation-failed reason)
+   (make-exception-with-message
+    (format #f "isolated observation failed: ~a" reason))
    (make-exception-with-origin 'partisan)))
 
 (define (tool-checking-runtime-wrapper base tools)

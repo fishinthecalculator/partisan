@@ -5,6 +5,7 @@
   #:use-module (partisan errors)
   #:use-module (partisan log)
   #:use-module (partisan parted)
+  #:use-module (partisan plan)
   #:use-module (partisan runtime)
   #:use-module (partisan schema)
   #:use-module (partisan schema fields)
@@ -12,7 +13,6 @@
   #:use-module (partisan storage)
   #:use-module (partisan types gpt errors)
   #:use-module (partisan types partition)
-  #:use-module (partisan tools util-linux)
   #:use-module (ice-9 exceptions)
   #:use-module (ice-9 format)
   #:use-module (ice-9 match)
@@ -26,6 +26,8 @@
             gpt-pmbr-boot?
             gpt-partitions
             gpt-size
+            gpt-sector-size
+            gpt-partition-specs
 
             gpt-storage))
 
@@ -33,6 +35,16 @@
 ;;; Wrapper translating a list of high level partition records into
 ;;; <partition-spec> values that libparted understands.
 ;;;
+
+(define %gpt-sector-size
+  (field-type
+   (name '(enumeration 512 4096))
+   (sanitiser
+    (lambda* (value source)
+      (match value
+        ((or 512 4096) value)
+        (_ (raise-exception
+            (field-type-error %gpt-sector-size value source))))))))
 
 (define-schema <gpt> gpt
   make-gpt gpt?
@@ -54,7 +66,15 @@ BIOS firmware that boots via the protective MBR."
   (size gpt-size (maybe %size)
         "Size of the medium, such as @code{(1 . TB)}.  Required when a \
 partition has a @code{size}."
-        (default %unset)))
+        (default %unset))
+  (sector-size gpt-sector-size (maybe %gpt-sector-size)
+               "Logical sector size of the medium in bytes, 512 or 4096.  \
+When unset, plans use the sector size of the device, and disk images are \
+built with 512-byte sectors.  When set, planning refuses a device whose \
+sector size differs.  Partition geometry is always given in 512-byte \
+sectors; with 4096-byte sectors, partitions must start and end on \
+4096-byte boundaries."
+               (default %unset)))
 
 ;; Return the cells 'parti explain' prints on SELF's heading line.
 (define (gpt-summary self)
@@ -97,6 +117,14 @@ declares no size"
             (partition-name partition)))
    (make-exception-with-origin 'partisan)))
 
+(define (partition-empty-error partition start-sector end-sector)
+  (make-exception
+   (make-partition-empty partition start-sector end-sector)
+   (make-exception-with-message
+    (format #f "partition ~s has no room: it would start at sector ~a and \
+end at sector ~a" (partition-name partition) start-sector end-sector))
+   (make-exception-with-origin 'partisan)))
+
 (define (layout-exceeds-medium-error partition end-sector last-usable)
   (make-exception
    (make-layout-exceeds-medium partition end-sector last-usable)
@@ -104,6 +132,23 @@ declares no size"
     (format #f "partition ~s ends at sector ~a, past the medium's last \
 usable sector ~a"
             (partition-name partition) end-sector last-usable))
+   (make-exception-with-origin 'partisan)))
+
+(define (sector-size-mismatch-error device declared observed)
+  (make-exception
+   (make-sector-size-mismatch device declared observed)
+   (make-exception-with-message
+    (format #f "~a has ~a-byte sectors, the layout declares ~a-byte sectors"
+            device observed declared))
+   (make-exception-with-origin 'partisan)))
+
+(define (partition-sector-misaligned-error partition sector-size)
+  (make-exception
+   (make-partition-sector-misaligned partition sector-size)
+   (make-exception-with-message
+    (format #f "partition ~s must start and end on ~a-byte sector \
+boundaries"
+            (partition-spec-name partition) sector-size))
    (make-exception-with-origin 'partisan)))
 
 ;;;
@@ -116,7 +161,7 @@ usable sector ~a"
 ;; Sectors the backup GPT reserves at the disk's end: a 1-sector header
 ;; plus 32 entry sectors (128 entries * 128 B ÷ 512 B), offset by one so
 ;; a total sector count maps to the last usable LBA (33 + 1 = 34).
-(define %gpt-backup-sectors 34)
+(define %gpt-entry-array-bytes 16384)
 ;; First LBA a partition may start at: the 1-MiB (2048 sector) alignment
 ;; boundary, clear of the protective MBR and primary GPT at LBA 0–33.
 (define %first-usable-sector %alignment-sectors)
@@ -133,11 +178,20 @@ usable sector ~a"
 ;; Return the last usable LBA (Logical Block Address) of the disk SELF
 ;; describes.  PARTITION is the size-based partition that needed it,
 ;; reported if SELF has no size.
-(define (medium-last-usable-sector self partition)
+(define (medium-last-usable-sector self partition sector-size)
   (define size (gpt-size self))
   (when (unset? size)
     (raise-exception (medium-size-required-error partition)))
-  (- (quotient size %sector-size) %gpt-backup-sectors))
+  (define last-usable-lba
+    (- (quotient size sector-size)
+       2
+       (quotient %gpt-entry-array-bytes sector-size)))
+  (- (* (+ last-usable-lba 1) (quotient sector-size %sector-size)) 1))
+
+(define (remaining-end-sector last-usable)
+  (- (* %alignment-sectors
+        (quotient (+ last-usable 1) %alignment-sectors))
+     1))
 
 ;;;
 ;;; Partitions declaring a 'size' are laid out sequentially, in declaration
@@ -146,29 +200,37 @@ usable sector ~a"
 
 ;; Return the inclusive (START . END) LBAs of PARTITION, where CURSOR is
 ;; the first free sector after the previous partition.
-(define (resolve-partition-geometry self partition cursor)
+(define (resolve-partition-geometry self partition cursor sector-size)
   (define size (partition-size partition))
   (define start (partition-start-sector partition))
   (define end (partition-end-sector partition))
   (define (size-based-geometry)
-    (define last-usable (medium-last-usable-sector self partition))
+    (define last-usable
+      (medium-last-usable-sector self partition sector-size))
     (define placed-start (align-up cursor))
     (define placed-end (if (eq? size 'remaining)
-                           last-usable
+                           (remaining-end-sector last-usable)
                            (+ placed-start (bytes->sectors size) -1)))
     (when (> placed-end last-usable)
       (raise-exception
        (layout-exceeds-medium-error partition placed-end last-usable)))
     (cons placed-start placed-end))
-  (match (map unset? (list size start end))
-    ((#f #t #t)
-     (size-based-geometry))
-    ((#f _ _)
-     (raise-exception (partition-geometry-conflict-error partition)))
-    ((#t #f #f)
-     (cons start end))
-    (_
-     (raise-exception (partition-geometry-unspecified-error partition)))))
+  (define (non-empty geometry)
+    (match geometry
+      ((first . last)
+       (when (< last first)
+         (raise-exception (partition-empty-error partition first last)))
+       geometry)))
+  (non-empty
+   (match (map unset? (list size start end))
+     ((#f #t #t)
+      (size-based-geometry))
+     ((#f _ _)
+      (raise-exception (partition-geometry-conflict-error partition)))
+     ((#t #f #f)
+      (cons start end))
+     (_
+      (raise-exception (partition-geometry-unspecified-error partition))))))
 
 ;; Return the @code{partition-spec} record that mirrors PARTITION at the
 ;; resolved START-SECTOR and END-SECTOR.
@@ -182,21 +244,47 @@ usable sector ~a"
     (partition-filesystem-type-name partition))
    (flags (partition-flags partition))))
 
+(define (assert-sector-aligned! spec sector-size)
+  (define factor (quotient sector-size %sector-size))
+  (unless (and (zero? (modulo (partition-spec-start-sector spec) factor))
+               (zero? (modulo (+ 1 (partition-spec-end-sector spec))
+                              factor)))
+    (raise-exception (partition-sector-misaligned-error spec sector-size))))
+
+(define (declared-sector-size self)
+  (match (gpt-sector-size self)
+    ((? unset?) %sector-size)
+    (sector-size sector-size)))
+
 ;; Return the 'partition-spec' records for SELF's partitions, in order,
 ;; resolved to concrete sectors.
-(define (place-partitions self)
+(define (place-partitions self sector-size)
   (define (place partitions cursor specs)
     (match partitions
       (() (reverse specs))
       ((child . rest)
        (unless (partition? child)
          (raise-exception (gpt-non-partition-child-error child)))
-       (match (resolve-partition-geometry self child cursor)
+       (match (resolve-partition-geometry self child cursor sector-size)
          ((start . end)
           (place rest (+ end 1)
-                 (cons (partition->partition-spec child start end)
-                       specs)))))))
+                 (cons (aligned-spec child start end) specs)))))))
+  (define (aligned-spec child start end)
+    (define spec (partition->partition-spec child start end))
+    (assert-sector-aligned! spec sector-size)
+    spec)
   (place (gpt-partitions self) %first-usable-sector '()))
+
+(define* (gpt-partition-specs self
+                              #:optional
+                              (sector-size (declared-sector-size self)))
+  "Return the @code{partition-spec} records of the partitions of SELF, a
+@code{gpt}, in declaration order, with partitions declared by size placed
+at concrete sectors of a medium with SECTOR-SIZE-byte logical sectors, by
+default the one SELF declares or 512.  Raise
+@code{&partition-sector-misaligned} when a partition does not start and
+end on those sectors."
+  (place-partitions self sector-size))
 
 ;; Return the @code{gpt-table} record (from @code{(partisan parted)})
 ;; corresponding to SELF, a @code{gpt} record.
@@ -204,69 +292,206 @@ usable sector ~a"
   (gpt-table
    (device (gpt-device self))
    (pmbr-boot? (gpt-pmbr-boot? self))
-   (partitions (place-partitions self))))
+   (partitions (place-partitions self (declared-sector-size self)))))
 
 ;;;
 ;;; Actions.
 ;;;
 
-(define %gpt-probe-columns
-  "PATH,TYPE,PTTYPE,PARTLABEL,PARTN,START,SIZE,LOG-SEC")
+(define (partition-slot-error number free-slot)
+  (make-exception
+   (make-partition-slot-unreachable number free-slot)
+   (make-exception-with-message
+    (format #f "can't add partition ~a while slot ~a is free: libparted \
+numbers a new partition with the lowest free slot"
+            number free-slot))
+   (make-exception-with-origin 'partisan)))
 
 ;; Return the @code{block-device} lsblk reports for DEVICE, or
 ;; @code{#f} when the probe fails or reports nothing.
-(define (probe-block-device runtime device)
-  (receive (exit stderr devices)
-      (lsblk-devices runtime %gpt-probe-columns (list device))
-    (and (eqv? exit 0)
-         (match devices
-           ((first . _) first)
-           (_ #f)))))
+(define (partition-content-device partition)
+  (define content (partition-content partition))
+  (define (device-of content)
+    (define fields
+      (schema-fields (storage-schema (find-storage-for-record content))))
+    (and (find (lambda (field) (eq? 'device (schema-field-name field)))
+               fields)
+         ((record-accessor (record-type-descriptor content) 'device)
+          content)))
+  (and (not (unset? content))
+       (device-of content)))
 
-(define (spec->tuple spec)
-  (list (partition-spec-number spec)
-        (partition-spec-name spec)
-        (partition-spec-start-sector spec)
-        (partition-spec-end-sector spec)))
+(define (assert-reachable-slots! added occupied)
+  (define (lowest-free taken)
+    (find (lambda (slot) (not (memv slot taken)))
+          (iota (+ 1 (length taken)) 1)))
+  (fold (lambda (number taken)
+          (define free (lowest-free taken))
+          (unless (= number free)
+            (raise-exception (partition-slot-error number free)))
+          (cons number taken))
+        occupied
+        (sort added <))
+  #t)
 
-(define (block-device-partition-tuple device)
-  (and (equal? (block-device-type device) "part")
-       (match (block-device-sectors device)
-         ((start . end)
-          (define number (as-integer (block-device-partn device)))
-          (and number start end
-               (list number (as-string (block-device-partlabel device))
-                     start end))))))
+(define (gpt-context self context fresh)
+  (define device (gpt-device self))
+  (fold (lambda (partition context)
+          (define number (partition-number partition))
+          (define name (partition-name partition))
+          (define content-device (partition-content-device partition))
+          (define known
+            (if content-device
+                (context-add-partition context content-device
+                                       device number name)
+                context))
+          (cond ((not (memv number fresh)) known)
+                (content-device
+                 (context-defer-rename
+                  (context-mark-fresh known content-device)
+                  device number name))
+                (else (context-defer-rename known device number name))))
+        context
+        (gpt-partitions self)))
 
 ;; Order two partition tuples by their partition number.
-(define (tuple<? left right)
-  (< (car left) (car right)))
+(define (kind-rank kind)
+  (match kind ('update 0) ('create 1) ('destroy 2)))
 
 ;; Return #t when TABLE's disk already carries a GPT whose partitions
 ;; match TABLE's in number, PARTLABEL and sector range.
-(define (gpt-table-matches? table runtime)
-  (define device (probe-block-device runtime (gpt-table-device table)))
-  (define (same-partitions? declared probed)
-    (and (= (length declared) (length probed))
-         (equal? (sort declared tuple<?)
-                 (sort probed tuple<?))))
-  (and device
-       (equal? (block-device-pttype device) "gpt")
-       (same-partitions? (map spec->tuple (gpt-table-partitions table))
-                         (filter-map block-device-partition-tuple
-                                     (block-device-child-list device)))))
+(define (table-steps self runtime kinds-and-edits)
+  (define device (gpt-device self))
+  (define edits (map cdr kinds-and-edits))
+  (define kind
+    (fold (lambda (kind most)
+            (if (> (kind-rank kind) (kind-rank most)) kind most))
+          'update
+          (map car kinds-and-edits)))
+  (define structural?
+    (any (match-lambda (((or 'label 'delete 'add) . _) #t) (_ #f))
+         edits))
+  (when (and structural? (device-in-use? runtime device))
+    (raise-exception
+     (device-in-use-error device "add or remove partitions")))
+  (match edits
+    (() '())
+    (_ (list (step (kind kind)
+                   (device device)
+                   (summary (format #f "~a the partition table of ~a: ~a"
+                                    (if (eq? kind 'update) "update" "write")
+                                    device
+                                    (string-join
+                                     (map table-edit->string edits) "; ")))
+                   (run (lambda (runtime)
+                          ((runtime-commit-partition-table runtime)
+                           device edits))))))))
 
 ;; Translate SELF into a @code{gpt-table} record and commit it to the device
 ;; through RUNTIME.
-(define (gpt-create self runtime)
-  (define table (gpt->gpt-table self))
-  (if (and (runtime-destroy? runtime)
-           (not (runtime-dry-run? runtime))
-           (not (runtime-force? runtime))
-           (gpt-table-matches? table runtime))
-      (warn "skipping partitioning of ~a: GPT table already matches the layout"
-            (gpt-device self))
-      (commit-partitions! table runtime)))
+(define (new-table-plan self declared context runtime kind)
+  (define numbers (map partition-spec-number declared))
+  (assert-reachable-slots! numbers '())
+  (values (table-steps self runtime
+                       (append
+                        `((,kind label))
+                        (map (lambda (spec) `(,kind add ,spec))
+                             (sort declared
+                                   (lambda (left right)
+                                     (< (partition-spec-number left)
+                                        (partition-spec-number right)))))
+                        (if (gpt-pmbr-boot? self)
+                            `((update set-pmbr-boot #t))
+                            '())))
+          (gpt-context self context numbers)))
+
+(define (same-geometry? spec observed)
+  (and (= (partition-spec-start-sector spec)
+          (observed-partition-start-sector observed))
+       (= (partition-spec-end-sector spec)
+          (observed-partition-end-sector observed))))
+
+(define (edit-table-plan self declared observed context runtime)
+  (define partitions (table-observation-partitions observed))
+  (define (observed-numbered number)
+    (find (lambda (partition)
+            (= number (observed-partition-number partition)))
+          partitions))
+  (define declared-numbers (map partition-spec-number declared))
+  (define undeclared
+    (remove (lambda (partition)
+              (memv (observed-partition-number partition) declared-numbers))
+            partitions))
+  (define (status spec)
+    (match (observed-numbered (partition-spec-number spec))
+      (#f 'new)
+      ((? (lambda (partition) (same-geometry? spec partition))) 'kept)
+      (_ 'moved)))
+  (define (with-status wanted)
+    (filter (lambda (spec) (eq? wanted (status spec))) declared))
+  (define kept (with-status 'kept))
+  (define moved (with-status 'moved))
+  (define new (with-status 'new))
+  (define (pending? spec)
+    (pending-partition-name?
+     (observed-partition-name
+      (observed-numbered (partition-spec-number spec)))))
+  (define (kept-edits spec)
+    (define number (partition-spec-number spec))
+    (define partition (observed-numbered number))
+    (append
+     (if (or (pending? spec)
+             (string=? (partition-spec-name spec)
+                       (observed-partition-name partition)))
+         '()
+         `((update set-name ,number ,(partition-spec-name spec))))
+     (map (lambda (flag) `(update set-flag ,number ,flag))
+          (lset-difference eq? (partition-spec-flags spec)
+                           (observed-partition-flags partition)))))
+  (define deleted
+    (append (map observed-partition-number undeclared)
+            (map partition-spec-number moved)))
+  (define added
+    (sort (append new moved)
+          (lambda (left right)
+            (< (partition-spec-number left) (partition-spec-number right)))))
+  (assert-reachable-slots!
+   (map partition-spec-number added)
+   (lset-difference = (map observed-partition-number partitions) deleted))
+  (values
+   (table-steps
+    self runtime
+    (append
+     (map (lambda (number) `(destroy delete ,number)) (sort deleted <))
+     (map (lambda (spec)
+            `(,(if (memq spec moved) 'destroy 'create) add ,spec))
+          added)
+     (append-map kept-edits kept)
+     (if (eq? (gpt-pmbr-boot? self) (table-observation-pmbr-boot? observed))
+         '()
+         `((update set-pmbr-boot ,(gpt-pmbr-boot? self))))))
+   (gpt-context self context
+                (map partition-spec-number
+                     (append added (filter pending? kept))))))
+
+(define (plan-sector-size self observed)
+  (define medium (table-observation-sector-size observed))
+  (match (gpt-sector-size self)
+    ((? unset?) medium)
+    ((? (lambda (declared) (= declared medium))) medium)
+    (declared
+     (raise-exception
+      (sector-size-mismatch-error (gpt-device self) declared medium)))))
+
+(define (gpt-plan self context runtime)
+  (define device (gpt-device self))
+  (define observed ((runtime-read-partition-table runtime) device))
+  (define declared (place-partitions self (plan-sector-size self observed)))
+  (match (table-observation-label observed)
+    ("gpt" (edit-table-plan self declared observed context runtime))
+    (#f (new-table-plan self declared context runtime
+                        (if (blank-device? runtime device) 'create 'destroy)))
+    (_ (new-table-plan self declared context runtime 'destroy))))
 
 (define (gpt-noop self runtime)
   *unspecified*)
@@ -274,7 +499,7 @@ usable sector ~a"
 (define gpt-storage
   (storage
    (schema gpt-schema)
-   (actions (list (storage-action 'create gpt-create)
-                  (storage-action 'mount gpt-noop)
+   (actions (list (storage-action 'mount gpt-noop)
                   (storage-action 'unmount gpt-noop)))
-   (tools '((create . ("parted" "lsblk" "blockdev"))))))
+   (specs (list (storage-spec 'plan gpt-plan)))
+   (tools '((apply . ("blkid" "cmp" "lsblk" "blockdev" "sync"))))))
