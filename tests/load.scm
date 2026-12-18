@@ -120,4 +120,33 @@
 
   (delete-file escaping-file))
 
+;;; Found by tests/properties.scm: these files crashed 'parti' with a
+;;; backtrace instead of an error message.
+(define (load-exception source suffix)
+  (define file (write-temp-file source suffix))
+  (define exception
+    (guard (exception (#t exception))
+      (load-layout file)
+      #f))
+  (delete-file file)
+  exception)
+
+(test-group "load-layout, evaluation failures are partisan errors"
+  (test-assert "a misspelled constructor raises &layout-evaluation-failed"
+    (layout-evaluation-failed?
+     (load-exception "(lay0ut (disks (list)))\n" "misspelled-layout")))
+
+  (test-assert "a misspelled field raises &layout-evaluation-failed"
+    (layout-evaluation-failed?
+     (load-exception "(layout (diskz (list)))\n" "misspelled-field")))
+
+  (test-assert "a file evaluating to a number raises &not-a-layout"
+    (not-a-layout? (load-exception "42\n" "number")))
+
+  (test-assert "a missing file raises &layout-evaluation-failed"
+    (layout-evaluation-failed?
+     (guard (exception (#t exception))
+       (load-layout "/nonexistent/partisan-layout.scm")
+       #f))))
+
 (test-end "load")
