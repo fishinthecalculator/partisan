@@ -266,6 +266,8 @@
       (lambda (path) (procfs-mounted-at? "/srv/苹果" path)))))
 
 (test-group "probe-signature"
+  ;; blkid(8) exits 2 both when it finds nothing and when it can't read
+  ;; the device but only the latter prints to standard error.
   (test-equal "blkid finding nothing reads as no signature"
     'none
     (probe-signature (mock-runtime (mock-state)

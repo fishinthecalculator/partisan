@@ -72,11 +72,11 @@
 
   (test-equal "a non-Latin device reaches mkswap byte-exact"
     '("mkswap" "/dev/disk/by-partlabel/みかん") ; Japanese, mandarin
+                                              ; orange (mikan)
     (last (append-map step-commands
                       (plan-swap
                        (build-swap #:device "/dev/disk/by-partlabel/みかん")
                        (mock-runtime (mock-state))))))
-                                                ; orange (mikan)
 
   (test-equal "a device already a swap area plans nothing"
     '()

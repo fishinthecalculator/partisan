@@ -150,6 +150,7 @@
                       (plan-subvolume
                        (build-subvolume
                         #:device "/dev/disk/by-label/苹果" ; Chinese, apple
+                                                          ; (pingguo)
                         #:subvolume-path "@манго")
                        (mock-runtime (mock-state)
                                      #:exec-returns path-absent-execs
@@ -238,6 +239,7 @@ observed in isolation"
           "36 1 8:2 / /mnt rw shared:1 - btrfs /dev/sda2 rw
 37 36 0:40 / /mnt/@home rw shared:2 - tmpfs none rw\n")))
 
+  ;; After 'mount --move', a line can come before the mount it lies on.
   (test-equal "a mount listed before the top level still hides it"
     #t
     (car (isolated-observation

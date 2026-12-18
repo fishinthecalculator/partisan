@@ -18,19 +18,10 @@
   #:use-module ((srfi srfi-1) #:select (append-map drop first second))
   #:use-module (srfi srfi-64))
 
-;;; Regression tests for the lsblk JSON parsing behind the 'gpt-create'
-;;; idempotency probe: a matching table must be recognized and the commit
-;;; skipped.
-;; Same disk but carrying a single partition: a count mismatch against
-;; build-gpt's two, so the table does not match.
-;; %matching-gpt-json with the esp label written decomposed (NFD) by
-;; another tool: French, peach (pêche).
-;; A destroy? runtime whose capture serves JSON for every command — the
-;; lsblk probe gpt-create issues before deciding whether to commit.
+;;; The 'plan spec of <gpt>: what it observes of the disk and the table
+;;; edits it plans.
 
 (define %fruit-device "/dev/disk/by-id/バナナ")  ; Japanese, banana (banana)
-;; %matching-gpt-json with non-Latin partition labels and device paths, as
-;; lsblk --json prints them: raw UTF-8, not escaped.
 
 (define (build-fruit-gpt)
   (build-gpt #:device %fruit-device
@@ -108,6 +99,7 @@
     "mkpart 1 \"partisan-pending-1\" \"fat32\" 2048 22527"
     "mkpart 2 \"partisan-pending-2\" \"ext4\" 22528 480127"))
 
+;; A 100 MiB medium: 204800 sectors of 512 bytes, 25600 of 4096 bytes.
 (define %medium-bytes (* 100 1024 1024))
 
 (define* (build-sized-gpt #:key (sector-size %unset))
@@ -142,7 +134,6 @@
     `((create) ((,%new-table-command)))
     (receive (steps) (steps-of (build-gpt) (disk-runtime (mock-state)))
       (list (kinds steps) (map step-commands steps))))
-      ;; Skip means no libparted commit — the probe is the only call.
 
   (test-equal "a disk holding a file system is destroyed"
     '(destroy)
@@ -154,8 +145,6 @@
     '(destroy)
     (kinds (steps-of (build-gpt)
                      (disk-runtime (mock-state) #:zeroed? #f))))
-    ;; The device does not exist, so the commit raises; only check that the
-    ;; skip warning did not fire.
 
   (test-equal "a disk with another table type is destroyed"
     '(destroy)
@@ -172,8 +161,6 @@
                      (partitions %gapped-partitions))
                 (disk-runtime (mock-state)))
       #f)))
-                                             ; (NFC)
-      ;; Skip means no libparted commit — the probe is the only call.
 
 (test-group "a disk with a GPT"
   (test-equal "a matching table plans nothing"
@@ -309,6 +296,8 @@
     '("root" 4096 2047)
     (empty-partition %medium-bytes (root #:start 4096 #:end 2047)))
 
+  ;; 2^64 bytes is past what any GPT addresses with 64-bit LBAs of 512
+  ;; bytes but the arithmetic must stay exact anyway.
   (test-equal "a 16 EiB medium places 'remaining exactly"
     (list (cons 2048 (- (* 2048 (quotient (- (expt 2 55) 33) 2048)) 1)))
     (placed-geometry
@@ -317,6 +306,9 @@
      512)))
 
 (test-group "sector size"
+  ;; The last usable sector is 204766 with 512-byte sectors and 204759
+  ;; (25594 of 4096 bytes) with 4096-byte ones; both round down to the
+  ;; mebibyte boundary at sector 202752.
   (test-equal "'remaining ends on a mebibyte boundary with 512-byte sectors"
     '((2048 . 22527) (22528 . 202751))
     (placed-geometry (build-sized-gpt) 512))

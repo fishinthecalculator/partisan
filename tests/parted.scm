@@ -20,9 +20,6 @@
    (device "/dev/sda")
    (partitions partitions)))
 
-;; Return a partition-spec record with a vfat filesystem and a name
-;; matching 'root-part-N'. EXTRAS is the list of
-;; flags or name overrides as keyword pairs.
 (define* (build-spec number start end #:key (flags '())
                      (name (string-append "root-part-"
                                           (number->string number)))
@@ -48,7 +45,6 @@
     (const #t)
     (lambda () (proc file))
     (lambda () (delete-file file))))
-  ;; Drop the leading mklabel-op and trailing commit and sync.
 
 (define %mebibyte (* 1024 1024))
 
@@ -75,6 +71,10 @@
   (bytevector-copy! encoded 0 field 0 (bytevector-length encoded))
   field)
 
+;; Return the 72 bytes of the name field of the first entry of the
+;; primary GPT of FILE: entries start at LBA 2 and the name at byte 56
+;; of an entry (GuidPartitionEntry_t in libparted/labels/gpt.c, parted
+;; 3.7).
 (define (first-entry-name-field file)
   (call-with-input-file file
     (lambda (port)
@@ -179,6 +179,7 @@
 
   (test-equal "renames, flags and pmbr_boot edit the existing table"
     '(((1 "esp" 2048 4095 (boot esp))
+       ;; Greek, "apple", transliterated mílo.
        (2 "μήλο" 4096 8191 (legacy-boot)))
       #t)
     (call-with-image (* 8 %mebibyte) "edit"
@@ -201,6 +202,8 @@
         (list (partition-tuples table)
               (table-observation-pmbr-boot? table)))))
 
+  ;; Needs .guix/patches/parted-gpt-clear-partition-name.patch: without
+  ;; it the field keeps "isan-pending-1" after the terminator.
   (test-equal "a rename clears the rest of the former name"
     (name-field "esp")
     (call-with-image (* 8 %mebibyte) "rename"
@@ -324,10 +327,5 @@ partitions"
                (list (partition (name "root") (number 1) (size 'remaining)
                                 (filesystem-type-name "ext4")))))
          512)))))
-      ;; 512 MiB FAT32 EFI System Partition
-      ;; 50 GiB ext4 /
-      ;; 100 GiB ext4 /var
-      ;; 16 GiB swap area
-      ;; The rest is ext4 /home
 
 (test-end "parted")

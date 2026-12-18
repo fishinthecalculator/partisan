@@ -249,11 +249,10 @@ needed by BIOS firmware that boots via the protective MBR."
               (default #f)))
 
 ;;;
-;;; Compilation: lower gpt-table records into list of operations.
+;;; Reading partition tables.
 ;;;
 
-;; See Guix issue #55549
-;; Emit the per-partition operation sequence for SPEC under DEVICE.
+;; The flags of '%partition-flag-name', in the order they are read.
 (define %partition-flags
   '(bios-grub boot esp hidden lba legacy-boot lvm msft-data msft-reserved
     raid root swap))
@@ -266,9 +265,11 @@ needed by BIOS firmware that boots via the protective MBR."
   (end-sector observed-partition-end-sector)
   (flags observed-partition-flags (default '())))
 
-;;;
-;;; Render lists of operation records to list of commands.
-;;;
+;; The partition table of DEVICE as read from the medium.  LABEL is the
+;; libparted label type, such as "gpt" or "msdos", or #f when libparted
+;; recognises none.  PARTITIONS and PMBR-BOOT? are only read for "gpt".
+;; SECTOR-SIZE is the logical sector size of the medium in bytes, read
+;; whatever the label.
 (define-record-type* <table-observation> table-observation
   make-table-observation table-observation?
   (device table-observation-device)
@@ -368,6 +369,7 @@ image, with libparted and return a @code{<table-observation>}."
                          (lambda (left right)
                            (< (observed-partition-number left)
                               (observed-partition-number right)))))
+       ;; guile-parted 0.0.7 returns libparted's int as is.
        (pmbr-boot? (match (disk-get-flag disk DISK-FLAG-GPT-PMBR-BOOT)
                      ((? integer? value) (not (zero? value)))
                      (value (and value #t)))))

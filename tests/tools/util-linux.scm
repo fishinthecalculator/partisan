@@ -2,8 +2,11 @@
 ;;; Copyright © 2026 Giacomo Leidi <therewasa@fishinthecalculator.me>
 
 (define-module (tests tools util-linux)
+  #:use-module ((partisan errors)
+                #:select (unreadable-device? unreadable-device-device))
   #:use-module (partisan runtime)
   #:use-module (partisan tools util-linux)
+  #:use-module (ice-9 exceptions)
   #:use-module (ice-9 receive)
   #:use-module (srfi srfi-64))
 
@@ -46,7 +49,19 @@
 
   (test-equal "non-Latin labels are kept"
     '(("LABEL" . "تفاح"))                   ; Arabic, apple (tuffah)
-    (blkid-fields-of "LABEL=تفاح\n")))
+    (blkid-fields-of "LABEL=تفاح\n"))
+
+  ;; blkid without -p prints nothing but exits 0 for a device it can't
+  ;; read, so ask the runtime first and never run blkid.
+  (test-assert "an unreadable device raises &unreadable-device"
+    (guard (exception ((unreadable-device? exception)
+                       (string=? "/dev/sda1"
+                                 (unreadable-device-device exception))))
+      (blkid-fields (runtime
+                     (inherit (capturing-runtime ""))
+                     (readable? (const #f)))
+                    "/dev/sda1")
+      #f)))
 
 (test-group "lsblk-devices"
   (test-equal "partition labels are normalized to NFC"
@@ -61,5 +76,22 @@
      (car (lsblk-devices-of
            "{\"blockdevices\":[{\"path\":\"/dev/disk/by-partlabel/pe\u0302che\",\
 \"partlabel\":null}]}")))))
+
+(test-group "lsblk-sectors"
+  (test-equal "sectors are 512-byte sectors on a 512-byte sector disk"
+    '(2048 . 1050623)
+    (block-device-sectors
+     (car (lsblk-devices-of
+           "{\"blockdevices\":[{\"path\":\"/dev/sda1\",\"start\":2048,\
+\"size\":536870912,\"log-sec\":512}]}"))))
+
+  ;; lsblk reports START in 512-byte sectors whatever the logical sector
+  ;; size, and so do layouts.
+  (test-equal "sectors are 512-byte sectors on a 4096-byte sector disk"
+    '(2048 . 1050623)
+    (block-device-sectors
+     (car (lsblk-devices-of
+           "{\"blockdevices\":[{\"path\":\"/dev/sda1\",\"start\":2048,\
+\"size\":536870912,\"log-sec\":4096}]}")))))
 
 (test-end "tools/util-linux")

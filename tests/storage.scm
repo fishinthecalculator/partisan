@@ -6,10 +6,12 @@
   #:use-module (partisan schema)
   #:use-module (partisan schema fields)
   #:use-module (partisan storage)
+  #:use-module (partisan types test-disk)
   #:use-module (partisan types test-renamed)
   #:use-module ((tests helpers files)
                 #:select (%fixture-storage-path))
   #:use-module (ice-9 exceptions)
+  #:use-module (ice-9 match)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-64))
 
@@ -37,5 +39,60 @@ over"
                        (raise-exception
                         (make-exception-with-message "must not run")))
                      'seed))))
+
+;; Return the selectors of the storages discovered under PATH.
+(define (fold-storages-in path)
+  (parameterize ((%partisan-storage-path path))
+    (fold-storages (lambda (entry result)
+                     (cons (storage-selector entry) result))
+                   '())))
+
+;; Call PROCEDURE with the registry discovered from the fixtures, bound as the
+;; current one.
+(define (call-with-fixture-registry procedure)
+  (parameterize ((%partisan-storage-path %fixture-storage-path))
+    (define registry (discover-storages %fixture-storage-path))
+    (parameterize ((%storage-registry registry))
+      (procedure registry))))
+
+(define (fixture-disk)
+  (test-disk (name "d")))
+
+(test-group "storage registry"
+  (test-assert "the bound registry is used"
+    (call-with-fixture-registry
+     (lambda (registry)
+       (eq? registry (current-storage-registry)))))
+
+  (test-eq "find-storage-for-record finds a storage through the registry"
+    test-disk-storage
+    (call-with-fixture-registry
+     (lambda (registry)
+       (find-storage-for-record (fixture-disk)))))
+
+  (test-assert "a registry built from another path is ignored"
+    (call-with-fixture-registry
+     (lambda (registry)
+       (parameterize ((%partisan-storage-path '()))
+         (guard (exception ((unknown-storage-type? exception) #t))
+           (find-storage-for-record (fixture-disk))
+           #f)))))
+
+  (test-assert "invariants come from the registry"
+    (call-with-fixture-registry
+     (lambda (registry)
+       (memq refuse-arnaldo (fold-invariants cons '())))))
+
+  (test-assert "constructor bindings list each storage under its module"
+    (call-with-fixture-registry
+     (lambda (registry)
+       (match (assoc '(partisan types test-disk)
+                     (storage-constructor-bindings))
+         ((_ . selectors) (equal? selectors '(test-disk)))
+         (#f #f)))))
+
+  (test-equal "a directory listed twice is deduplicated"
+    (fold-storages-in %fixture-storage-path)
+    (fold-storages-in (append %fixture-storage-path %fixture-storage-path))))
 
 (test-end "types")
