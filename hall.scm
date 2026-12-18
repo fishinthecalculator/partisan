@@ -105,7 +105,8 @@
                   (directory "tools" ((scheme-file "util-linux")))
                   (scheme-file "load")
                   (scheme-file "explain")
-                  (scheme-file "utils")))))
+                  (scheme-file "utils")
+                  (scheme-file "simulation")))))
         (programs ((directory "scripts" ((in-file "parti")))))
         (documentation ((markdown-file "README") (text-file "COPYING")))
         (infrastructure
@@ -116,6 +117,9 @@
              ((scheme-file "runtime")
               (scheme-file "files")
               (scheme-file "cli")
+              (scheme-file "generators")
+              (scheme-file "quickcheck")
+              (scheme-file "simulator")
               (directory
                "types"
                ((scheme-file "gpt") (scheme-file "swap")))))

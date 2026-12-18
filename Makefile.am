@@ -75,7 +75,8 @@ TESTS = tests/parted.scm \
         tests/tools/util-linux.scm \
         tests/load.scm \
         tests/explain.scm \
-        tests/utils.scm
+        tests/utils.scm \
+        tests/simulation.scm
 
 TEST_EXTENSIONS = .scm
 SCM_LOG_DRIVER =                                \
@@ -98,6 +99,9 @@ EXTRA_DIST = README.md \
              tests/helpers/runtime.scm \
              tests/helpers/files.scm \
              tests/helpers/cli.scm \
+             tests/helpers/generators.scm \
+             tests/helpers/quickcheck.scm \
+             tests/helpers/simulator.scm \
              tests/helpers/types/gpt.scm \
              tests/helpers/types/swap.scm \
              tests/data/layout-vps.scm \
@@ -131,6 +135,19 @@ AM_DISTCHECK_DVI_TARGET = info # Disable DVI as part of distcheck
 clean-go:
 	-$(RM) $(GOBJECTS)
 .PHONY: clean-go
+
+# Release-time tests, which take hours: long property campaigns.  'check'
+# does not depend on them, so the package build never runs them.
+SLOW_PROPERTY_TESTS = tests/simulation.scm
+SLOW_PROPERTY_CASES = 2000
+
+check-slow: check-slow-properties
+
+check-slow-properties:
+	PARTISAN_TESTS=$(SLOW_PROPERTY_CASES) \
+	  $(MAKE) $(AM_MAKEFLAGS) check TESTS="$(SLOW_PROPERTY_TESTS)"
+
+.PHONY: check-slow check-slow-properties
 
 CLEANFILES =					\
   $(BUILT_SOURCES)				\

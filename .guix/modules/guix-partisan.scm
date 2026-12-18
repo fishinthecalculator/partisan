@@ -99,6 +99,11 @@
      (with-imported-modules `((guix build guile-build-system)
                               ,@%default-gnu-imported-modules)
        #~(modify-phases %standard-phases
+           ;; tests/simulation.scm uses a random seed unless PARTISAN_SEED
+           ;; is set.  Pin it so that the build is reproducible.
+           (add-before 'check 'pin-property-seed
+             (lambda _
+               (setenv "PARTISAN_SEED" "20261217")))
            (add-after 'install 'wrap-binaries
              (lambda _
                (define version (target-guile-effective-version))

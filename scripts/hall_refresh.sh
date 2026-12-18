@@ -32,4 +32,26 @@ sed -i 's|^# Tell .build-aux/test-driver.scm. to display only source file names,
 sed -i 's|^# not indivdual test names.$|# not just the per-file summary.|' Makefile.am
 sed -i 's|^AM_SCM_LOG_DRIVER_FLAGS = --brief=yes$|AM_SCM_LOG_DRIVER_FLAGS = --brief=no|' Makefile.am
 
+# Fix Makefile.am: add the release-time tests after the clean-go target.
+SLOW_TARGETS=$(cat <<'EOF'
+
+# Release-time tests, which take hours: long property campaigns.  'check'
+# does not depend on them, so the package build never runs them.
+SLOW_PROPERTY_TESTS = tests/simulation.scm
+SLOW_PROPERTY_CASES = 2000
+
+check-slow: check-slow-properties
+
+check-slow-properties:
+	PARTISAN_TESTS=$(SLOW_PROPERTY_CASES) \
+	  $(MAKE) $(AM_MAKEFLAGS) check TESTS="$(SLOW_PROPERTY_TESTS)"
+
+.PHONY: check-slow check-slow-properties
+EOF
+)
+export SLOW_TARGETS
+awk '{ print } /^\.PHONY: clean-go$/ { print ENVIRON["SLOW_TARGETS"] }' \
+    Makefile.am > Makefile.am.new
+mv Makefile.am.new Makefile.am
+
 exit 0
