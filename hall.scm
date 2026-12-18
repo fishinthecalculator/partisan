@@ -106,7 +106,8 @@
                   (scheme-file "load")
                   (scheme-file "explain")
                   (scheme-file "utils")
-                  (scheme-file "simulation")))))
+                  (scheme-file "simulation")
+                  (scheme-file "log-writes")))))
         (programs ((directory "scripts" ((in-file "parti")))))
         (documentation ((markdown-file "README") (text-file "COPYING")))
         (infrastructure
@@ -145,6 +146,9 @@
                   (text-file "notes.txt")
                   (scheme-file "unbound")
                   (directory "sub" ((scheme-file "dale-cooper")))))))))))
+          (directory
+           "partisan"
+           ((directory "tests" ((scheme-file "log-writes")))))
           (in-file "pre-inst-env")
           (scheme-file "guix")
           (text-file ".guix-channel")

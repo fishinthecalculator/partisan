@@ -76,7 +76,8 @@ TESTS = tests/parted.scm \
         tests/load.scm \
         tests/explain.scm \
         tests/utils.scm \
-        tests/simulation.scm
+        tests/simulation.scm \
+        tests/log-writes.scm
 
 TEST_EXTENSIONS = .scm
 SCM_LOG_DRIVER =                                \
@@ -116,6 +117,7 @@ EXTRA_DIST = README.md \
              tests/fixtures/discovery/types/notes.txt \
              tests/fixtures/discovery/types/unbound.scm \
              tests/fixtures/discovery/types/sub/dale-cooper.scm \
+             partisan/tests/log-writes.scm \
              pre-inst-env.in \
              guix.scm \
              .guix-channel \
