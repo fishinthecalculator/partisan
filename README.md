@@ -38,7 +38,7 @@ This repository is also a Guix channel, add it to your channel list to have acce
 ```scheme
 (channel
   (name 'partisan)
-  (url "https://codeberg.org/fishinthecalculator/partisan.git")
+  (url "https://github.com/fishinthecalculator/partisan.git")
   (branch "main")
   ;; Enable signature verification:
   (introduction

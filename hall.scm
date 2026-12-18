@@ -9,7 +9,7 @@
  (synopsis "Declarative fronted for libparted")
  (description
   "This package provides a simple declarative DSL to describe\ndisk layouts in Guile Scheme. It is able to apply the layouts to a system using\n@code{guile-parted} and to tell in advance what commands it will run on the\nsystem so that you can review them upfront.  It also includes facilities to\nderive layout definitions from running systems.")
- (home-page "https://codeberg.org/fishinthecalculator/partisan")
+ (home-page "https://github.com/fishinthecalculator/partisan")
  (license gpl3+)
  (dependencies
   (("guile-parted" (parted))
