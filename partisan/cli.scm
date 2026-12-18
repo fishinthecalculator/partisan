@@ -7,6 +7,10 @@
   #:use-module (partisan cli explain)
   #:use-module (partisan load)
   #:use-module (partisan runtime)
+  #:use-module ((partisan storage)
+                #:select (%partisan-storage-path
+                          %storage-registry
+                          discover-storages))
   #:use-module ((partisan schema fields) #:select (%unset))
   #:use-module (partisan topology)
   #:use-module (partisan topology errors)
@@ -205,21 +209,24 @@ unset and @env{TERM} is not @code{dumb}.  Return @code{0}."
       ;; The first subcommand, in this order, whose arguments were parsed.
       (define subcommand
         (find (lambda (name) (arguments-ref parsed name))
-              '(apply mount unmount plan validate explain image introspect)))
+              '(explain)))
       (define (option name)
         (arguments-ref (arguments-ref parsed subcommand) name))
-      (match subcommand
-        ('explain
-         (run-explain (option 'layout)
-                      #:all? (option 'all)
-                      #:docs? (option 'docs)
-                      #:units (option 'units)
-                      #:output-format (option 'format)
-                      #:charset (option 'charset)
-                      #:no-color? (option 'no-color)
-                      #:output output
-                      #:error-port error-port))
-        (#f 0)))
+      ;; Discover the storage types once for the whole subcommand.
+      (parameterize ((%storage-registry
+                      (discover-storages (%partisan-storage-path))))
+        (match subcommand
+          ('explain
+           (run-explain (option 'layout)
+                        #:all? (option 'all)
+                        #:docs? (option 'docs)
+                        #:units (option 'units)
+                        #:output-format (option 'format)
+                        #:charset (option 'charset)
+                        #:no-color? (option 'no-color)
+                        #:output output
+                        #:error-port error-port))
+          (#f 0))))
     #:unwind? #t))
 
 ;;;
