@@ -71,6 +71,7 @@ TESTS = tests/parted.scm \
         tests/types/filesystem-invariant.scm \
         tests/types/swap.scm \
         tests/types/btrfs.scm \
+        tests/types/discovery.scm \
         tests/tools/util-linux.scm \
         tests/load.scm \
         tests/explain.scm \
