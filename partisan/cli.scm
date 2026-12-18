@@ -6,6 +6,7 @@
   #:use-module (partisan errors)
   #:use-module (partisan cli explain)
   #:use-module (partisan load)
+  #:use-module (partisan plan)
   #:use-module (partisan runtime)
   #:use-module ((partisan storage)
                 #:select (%partisan-storage-path
@@ -22,6 +23,7 @@
   #:export (main
             run
             run-explain
+            run-plan
             run-validate))
 
 ;;;
@@ -81,6 +83,18 @@
   (positional (name 'layout) (metavar "LAYOUT")
               (help "layout file")))
 
+(define (root-option default)
+  (option (name 'root) (metavar "DIRECTORY") (default default)
+          (help "directory the layout's / lives under")))
+
+(define plan-parser
+  (argument-parser
+   #:program "parti plan"
+   #:description "Observe the devices of LAYOUT and print the steps \
+'apply' would run to make them match it."
+   layout-positional
+   (root-option "/mnt")))
+
 (define validate-parser
   (argument-parser
    #:program "parti validate"
@@ -91,6 +105,8 @@
   (argument-parser
    #:program "parti"
    #:description "Declarative layout DSL for Guile."
+   (subcommand (name 'plan) (parser plan-parser)
+               (help "print the commands apply would run"))
    (subcommand (name 'validate) (parser validate-parser)
                (help "check LAYOUT without touching any device"))
    (subcommand (name 'explain) (parser explain-parser)
@@ -185,6 +201,20 @@ OUTPUT.  Return @code{0}."
   (format output "~a: OK~%" layout-file)
   0)
 
+(define* (run-plan layout-file
+                   #:key (root "/mnt")
+                         (runtime #f)
+                         (output (current-output-port)))
+  "Load and validate LAYOUT-FILE, observe its devices through RUNTIME, by
+default this machine, and print on OUTPUT the steps 'apply' would run to
+make them match it.  Return @code{0}."
+  (define layout (load-layout layout-file))
+  (validate-layout layout)
+  (display-plan (plan-layout layout
+                             (or runtime (local-runtime #:root-mount root)))
+                output)
+  0)
+
 ;;;
 ;;; Argument-error rendering.  guile-arguments puts the message in an
 ;;; '&exception-with-message' composed with '&argument-error'.
@@ -234,13 +264,18 @@ OUTPUT.  Return @code{0}."
       ;; The first subcommand, in this order, whose arguments were parsed.
       (define subcommand
         (find (lambda (name) (arguments-ref parsed name))
-              '(validate explain)))
+              '(plan validate explain)))
       (define (option name)
         (arguments-ref (arguments-ref parsed subcommand) name))
       ;; Discover the storage types once for the whole subcommand.
       (parameterize ((%storage-registry
                       (discover-storages (%partisan-storage-path))))
         (match subcommand
+          ('plan
+           (run-plan (option 'layout)
+                     #:root (option 'root)
+                     #:runtime runtime
+                     #:output output))
           ('validate
            (run-validate (option 'layout) #:output output))
           ('explain

@@ -105,6 +105,7 @@
                   (directory "tools" ((scheme-file "util-linux")))
                   (scheme-file "load")
                   (scheme-file "explain")
+                  (scheme-file "cli")
                   (scheme-file "utils")
                   (scheme-file "simulation")
                   (scheme-file "log-writes")))))

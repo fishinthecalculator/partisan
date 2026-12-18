@@ -75,6 +75,7 @@ TESTS = tests/parted.scm \
         tests/tools/util-linux.scm \
         tests/load.scm \
         tests/explain.scm \
+        tests/cli.scm \
         tests/utils.scm \
         tests/simulation.scm \
         tests/log-writes.scm
