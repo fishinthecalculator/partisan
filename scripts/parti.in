@@ -7,7 +7,10 @@
 # whose files glibc can't find, non-ASCII text like a non-Latin layout
 # file name turns into "?".  The locale only matters to partisan for its
 # encoding, so always use C.UTF-8.  Set LC_ALL, because it overrides
-# LC_CTYPE and LANG.
+# LC_CTYPE and LANG.  Keep the caller's locale for 'parti explain
+# --charset auto', which draws box characters only under a UTF-8 locale.
+PARTISAN_CALLER_LOCALE="${LC_ALL:-${LC_CTYPE:-${LANG:-}}}"
+export PARTISAN_CALLER_LOCALE
 export LC_ALL=C.UTF-8
 exec @GUILE@ --no-auto-compile -e '(@ (partisan cli) main)' -s "$0" "$@"
 !#

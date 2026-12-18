@@ -8,6 +8,7 @@
   #:use-module (partisan runtime)
   #:use-module (partisan schema)
   #:use-module (partisan schema fields)
+  #:use-module (partisan schema summary)
   #:use-module (partisan storage)
   #:use-module (partisan types gpt errors)
   #:use-module (partisan types partition)
@@ -37,6 +38,7 @@
   make-gpt gpt?
 
   gpt-schema
+  #:summary gpt-summary
   (name gpt-name %string
         "Name of the record.")
   (device gpt-device %absolute-file-name
@@ -53,6 +55,14 @@ BIOS firmware that boots via the protective MBR."
         "Size of the medium, such as @code{(1 . TB)}.  Required when a \
 partition has a @code{size}."
         (default %unset)))
+
+;; Return the cells 'parti explain' prints on SELF's heading line.
+(define (gpt-summary self)
+  (define size (gpt-size self))
+  (list (summary-text '(device) (gpt-device self))
+        (if (unset? size)
+            (summary-text '(size) "")
+            (summary-bytes '(size) size))))
 
 (define (gpt-non-partition-child-error value)
   (make-exception
@@ -100,9 +110,6 @@ usable sector ~a"
 ;;; Size-based geometry.
 ;;;
 
-;; Logical sector size in bytes: the 512-byte LBA unit sgdisk, parted and
-;; lsblk assume.
-(define %sector-size 512)
 ;; Partition-start alignment in sectors: 2048 * 512 B = 1 MiB, the modern
 ;; default parted, sgdisk and util-linux align partitions to.
 (define %alignment-sectors 2048)

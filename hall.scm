@@ -53,7 +53,9 @@
             (scheme-file "topology")
             (scheme-file "storage")
             (scheme-file "errors")
-            (directory "schema" ((scheme-file "fields")))
+            (directory
+             "schema"
+             ((scheme-file "fields") (scheme-file "summary")))
             (scheme-file "schema")
             (scheme-file "utils")
             (scheme-file "discovery")

@@ -14,6 +14,7 @@
   #:use-module (ice-9 format)
   #:use-module (ice-9 match)
   #:use-module (srfi srfi-1)
+  #:use-module (srfi srfi-26)
   #:export (main
             run
             run-explain))
@@ -27,23 +28,56 @@
 ;;; Parsers.
 ;;;
 
+(define* (variant-choices registry #:optional (extra '()))
+  (define names
+    (map (cut format #f "~s" <>)
+         (map symbol->string
+              (append extra (map explain-variant-name registry)))))
+  (match names
+    ((name) name)
+    (_ (string-append (string-join (drop-right names 1) ", ")
+                      " or " (last names)))))
+
+(define* (variant-name registry #:optional (extra '()))
+  (define names (append extra (map explain-variant-name registry)))
+  (lambda (value)
+    (define name (string->symbol value))
+    (if (memq name names)
+        name
+        (argument-error "invalid value ~s; expected one of: ~a" value
+                        (string-join (map symbol->string names) ", ")))))
+
 (define explain-parser
   (argument-parser
    #:program "parti explain"
-   #:description "Pretty-print LAYOUT: every node, schema docstrings, \
-resolved values, declared dependencies.  Useful before destructive \
-runs and in code review."
+   #:description "Show the storage tree LAYOUT describes."
    (positional (name 'layout) (metavar "LAYOUT")
-               (help "Path to a layout.scm file."))
-   (flag (name 'show-unset)
-         (help "Include fields whose resolved value is unset."))))
+               (help "layout file to show"))
+   (flag (name 'all)
+         (help "also show fields left at their default value"))
+   (flag (name 'docs)
+         (help "describe each field shown"))
+   (option (name 'units) (metavar "STYLE") (default 'parted)
+           (type (variant-name %unit-styles))
+           (help (format #f "print sizes in STYLE: ~a"
+                         (variant-choices %unit-styles))))
+   (option (name 'format) (metavar "FORMAT") (default 'text)
+           (type (variant-name %explain-formats))
+           (help (format #f "write output in FORMAT: ~a"
+                         (variant-choices %explain-formats))))
+   (option (name 'charset) (metavar "CHARSET") (default 'auto)
+           (type (variant-name %charsets '(auto)))
+           (help (format #f "draw the tree with CHARSET: ~a"
+                         (variant-choices %charsets '(auto)))))
+   (flag (name 'no-color)
+         (help "do not colorize output"))))
 
 (define top-parser
   (argument-parser
    #:program "parti"
    #:description "Declarative layout DSL for Guile."
    (subcommand (name 'explain) (parser explain-parser)
-               (help "Pretty-print LAYOUT with schema docstrings."))))
+               (help "show the storage tree LAYOUT describes"))))
 
 ;;;
 ;;; Subcommand body.
@@ -51,18 +85,75 @@ runs and in code review."
 
 ;;;
 ;;; The 'explain' subcommand.  Validate first so unresolvable selectors
-;;; fail before pretty-printing.
+;;; fail before pretty-printing.  The terminal heuristics below follow
+;;; https://clig.dev/#output and https://no-color.org/.
 ;;;
 
+(define (non-empty-environment-variable name)
+  (match (getenv name)
+    ((or #f "") #f)
+    (value value)))
+
+(define (color-output? port no-color?)
+  (and (not no-color?)
+       (not (non-empty-environment-variable "NO_COLOR"))
+       (not (equal? (getenv "TERM") "dumb"))
+       (isatty? port)))
+
+;; Return the caller's locale: the one scripts/parti saved before forcing
+;; C.UTF-8, otherwise the first set locale variable, as setlocale(3) reads
+;; them.
+(define (caller-locale)
+  (or (getenv "PARTISAN_CALLER_LOCALE")
+      (and=> (find non-empty-environment-variable
+                   '("LC_ALL" "LC_CTYPE" "LANG"))
+             getenv)
+      ""))
+
+(define (locale-charset)
+  (define locale (caller-locale))
+  (if (or (string-contains-ci locale "utf-8")
+          (string-contains-ci locale "utf8"))
+      'utf8
+      'ascii))
+
+(define (resolve-charset name)
+  (match name
+    ('auto (locale-charset))
+    (_ name)))
+
+;; Text width: COLUMNS when set, capped at 120 columns.
+(define (output-width)
+  (define columns (and=> (non-empty-environment-variable "COLUMNS")
+                         string->number))
+  (min 120 (if (and columns (exact-integer? columns) (positive? columns))
+               columns
+               80)))
+
 (define* (run-explain layout-file
-                      #:key (show-unset? #f)
+                      #:key (all? #f)
+                            (docs? #f)
+                            (units 'parted)
+                            (output-format 'text)
+                            (charset 'auto)
+                            (no-color? #f)
                             (output (current-output-port))
                             (error-port (current-error-port)))
   "Load and validate LAYOUT-FILE, then describe it on OUTPUT with
-@code{explain-layout}.  Return @code{0}."
+@code{explain-layout}.  UNITS, OUTPUT-FORMAT and CHARSET name variants;
+CHARSET may also be @code{auto}, which follows the caller's locale.
+Color only when OUTPUT is a terminal, NO-COLOR? is false, @env{NO_COLOR} is
+unset and @env{TERM} is not @code{dumb}.  Return @code{0}."
   (define layout (load-layout layout-file))
   (validate-layout layout)
-  (explain-layout layout output #:show-unset? show-unset?)
+  (explain-layout layout output
+                  #:all? all?
+                  #:docs? docs?
+                  #:units units
+                  #:output-format output-format
+                  #:charset (resolve-charset charset)
+                  #:color? (color-output? output no-color?)
+                  #:width (output-width))
   0)
 
 ;;;
@@ -120,7 +211,12 @@ runs and in code review."
       (match subcommand
         ('explain
          (run-explain (option 'layout)
-                      #:show-unset? (option 'show-unset)
+                      #:all? (option 'all)
+                      #:docs? (option 'docs)
+                      #:units (option 'units)
+                      #:output-format (option 'format)
+                      #:charset (option 'charset)
+                      #:no-color? (option 'no-color)
                       #:output output
                       #:error-port error-port))
         (#f 0)))

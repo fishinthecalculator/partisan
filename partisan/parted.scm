@@ -53,7 +53,9 @@
   #:use-module ((parted structs)
                 #:select (device-path
                           disk-device))
-  #:export (%partition-flag-name
+  #:export (%sector-size
+
+            %partition-flag-name
             %gpt-partition-name
 
             gpt-table
@@ -137,6 +139,15 @@
 the runtime is not authorised"
             device-path))
    (make-exception-with-origin 'partisan)))
+
+;;;
+;;; Geometry.
+;;;
+
+;; Logical sector size in bytes: the 512-byte LBA unit libparted assumes
+;; for regular files, and the unit of the start-sector and end-sector
+;; fields of <partition>.
+(define %sector-size 512)
 
 ;;;
 ;;; Partitions

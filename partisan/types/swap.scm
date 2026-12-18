@@ -8,6 +8,7 @@
   #:use-module (partisan runtime)
   #:use-module (partisan schema)
   #:use-module (partisan schema fields)
+  #:use-module (partisan schema summary)
   #:use-module (partisan storage)
   #:use-module ((partisan utils) #:select (read-file))
   #:use-module ((partisan tools util-linux)
@@ -53,6 +54,7 @@ runtime not authorised for destructive operations"
   make-swap swap?
 
   swap-schema
+  #:summary swap-summary
   (name swap-name %string
         "Name of the swap node.")
   (device swap-device %absolute-file-name
@@ -69,6 +71,10 @@ created on.")
         "UUID passed to @command{mkswap}.  When unset, @command{mkswap}
 generates a random one."
         (default %unset)))
+
+;; Return the cells 'parti explain' prints on SELF's heading line.
+(define (swap-summary self)
+  (list (summary-text '(device) (swap-device self))))
 
 ;;;
 ;;; Actions.

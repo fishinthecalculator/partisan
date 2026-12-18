@@ -8,6 +8,7 @@
   #:use-module (partisan runtime)
   #:use-module (partisan schema)
   #:use-module (partisan schema fields)
+  #:use-module (partisan schema summary)
   #:use-module (partisan topology)
   #:use-module (partisan storage)
   #:use-module ((partisan utils) #:select (read-file))
@@ -181,6 +182,7 @@ at \"/\", found ~a~a"
 
 (define-schema <filesystem> filesystem make-filesystem filesystem?
                filesystem-schema
+  #:summary filesystem-summary
   (name filesystem-name %string
         "Identifier carried by cross-node dependency edges.")
   (device filesystem-device %absolute-file-name
@@ -227,6 +229,14 @@ filesystem."
               "List of @code{btrfs-subvolume} records of this filesystem; \
 requires @code{format} to be @code{btrfs}."
               (default '())))
+
+;; Return the cells 'parti explain' prints on SELF's heading line.
+(define (filesystem-summary self)
+  (define mountpoint (filesystem-mountpoint self))
+  (list (summary-text '(format) (symbol->string (filesystem-format self)))
+        (summary-text '(device) (filesystem-device self))
+        (summary-text '(mountpoint)
+                      (if (unset? mountpoint) "" mountpoint))))
 
 ;; Format SELF's device with the mkfs runner for its 'format', as the Guix
 ;; installer dispatches in gnu/installer/parted.scm.

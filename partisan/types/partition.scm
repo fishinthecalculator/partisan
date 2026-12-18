@@ -5,7 +5,9 @@
   #:use-module (partisan parted)
   #:use-module (partisan schema)
   #:use-module (partisan schema fields)
+  #:use-module (partisan schema summary)
   #:use-module (partisan storage)
+  #:use-module (ice-9 match)
   #:export (partition
             partition?
             partition-schema
@@ -26,6 +28,7 @@
 ;;;
 
 (define-schema <partition> partition make-partition partition? partition-schema
+  #:summary partition-summary
   (name partition-name %gpt-partition-name
         "Name of the partition, it is also used as the PARTLABEL value.
 At most 35 characters, none outside the Unicode Basic Multilingual
@@ -44,7 +47,7 @@ It is mutually exclusive with the @code{size} field."
         "Partition size as a @code{(NUMBER . UNIT)} pair, for example
 @code{'(512 . MiB)} or @code{'(50 . GiB)}, or the symbol @code{'remaining}
 to fill the medium.  Mutually exclusive with
-@code{start-sector} and code{end-sector}.  When set, the partition table
+@code{start-sector} and @code{end-sector}.  When set, the partition table
 lays the partition out sequentially with 1 MiB alignment."
         (default %unset))
   (filesystem-type-name partition-filesystem-type-name %string
@@ -58,6 +61,33 @@ libparted, for example @code{\"fat32\"}, @code{\"ext4\"} or
            "Child node, typically a @code{<filesystem>} or
 @code{<swap>}."
            (default %unset)))
+
+;; Return the cell standing for SELF's geometry: its sector range or
+;; its size.
+(define (partition-size-cell self)
+  (define start (partition-start-sector self))
+  (define end (partition-end-sector self))
+  (define fields '(start-sector end-sector size))
+  (match (partition-size self)
+    ('remaining (summary-text fields "remaining"))
+    ((? exact-integer? size) (summary-bytes fields size))
+    (_ (if (or (unset? start) (unset? end))
+           (summary-text fields "")
+           (summary-sectors fields (+ (- end start) 1))))))
+
+(define (flags-text flags)
+  (match flags
+    (() "")
+    (_ (string-append "flags: "
+                      (string-join (map symbol->string flags) ", ")))))
+
+;; Return the cells 'parti explain' prints on SELF's heading line.
+(define (partition-summary self)
+  (list (summary-text '(number) (number->string (partition-number self)))
+        (partition-size-cell self)
+        (summary-text '(filesystem-type-name)
+                      (partition-filesystem-type-name self))
+        (summary-text '(flags) (flags-text (partition-flags self)))))
 
 ;;;
 ;;; Actions

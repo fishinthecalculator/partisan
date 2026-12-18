@@ -5,6 +5,7 @@
   #:use-module (partisan errors)
   #:use-module (partisan schema)
   #:use-module (partisan schema fields)
+  #:use-module (partisan schema summary)
   #:use-module (ice-9 exceptions)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-64))
@@ -28,6 +29,15 @@
 (define-schema <orchard> plant-orchard make-orchard orchard? orchard-schema
   (owner orchard-owner %symbol
          "Orchard owner."))
+
+;; The #:summary procedure is defined after the form that names it.
+(define-schema <grove> grove make-grove grove? grove-schema
+  #:summary grove-summary
+  (owner grove-owner %symbol
+         "Grove owner."))
+
+(define (grove-summary self)
+  (list (summary-text '(owner) (symbol->string (grove-owner self)))))
 
 (test-group "record construction"
   (define instance
@@ -73,7 +83,21 @@
 
   (test-eq "the selector ignores the record type name"
     'plant-orchard
-    (schema-selector orchard-schema)))
+    (schema-selector orchard-schema))
+
+  (test-eq "a schema declared without #:summary has none"
+    #f
+    (schema-summary orchard-schema))
+
+  (test-equal "#:summary names a procedure defined after define-schema"
+    '("hajar")
+    (map summary-cell-value
+         ((schema-summary grove-schema) (grove (owner 'hajar)))))
+
+  (test-equal "summary cells name the fields they stand for"
+    '((owner))
+    (map summary-cell-fields
+         ((schema-summary grove-schema) (grove (owner 'hajar))))))
 
 (test-group "schema-field sanitiser alias"
   (define fields (schema-fields garden-schema))

@@ -32,6 +32,7 @@ SOURCES = partisan/parted/operations.scm \
           partisan/storage.scm \
           partisan/errors.scm \
           partisan/schema/fields.scm \
+          partisan/schema/summary.scm \
           partisan/schema.scm \
           partisan/utils.scm \
           partisan/discovery.scm \

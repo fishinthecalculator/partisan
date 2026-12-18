@@ -8,6 +8,7 @@
   #:use-module (partisan runtime)
   #:use-module (partisan schema)
   #:use-module (partisan schema fields)
+  #:use-module (partisan schema summary)
   #:use-module (partisan storage)
   #:use-module (partisan topology)
   #:use-module (partisan types filesystem)
@@ -42,6 +43,7 @@
   make-btrfs-subvolume btrfs-subvolume?
 
   btrfs-subvolume-schema
+  #:summary btrfs-subvolume-summary
   (name btrfs-subvolume-name %string
         "Identifier carried by cross-node dependency edges.")
   (device btrfs-subvolume-device %absolute-file-name
@@ -62,6 +64,13 @@ such as @code{(\"compress=zstd\" \"noatime\")}."
                        "Whether the mount channel should @code{mkdir \
 -p} the mountpoint before mounting."
                        (default #t)))
+
+;; Return the cells 'parti explain' prints on SELF's heading line.
+(define (btrfs-subvolume-summary self)
+  (define mountpoint (btrfs-subvolume-mountpoint self))
+  (list (summary-text '(subvolume-path) (btrfs-subvolume-path self))
+        (summary-text '(mountpoint)
+                      (if (unset? mountpoint) "" mountpoint))))
 
 ;; Mount the top level by its fixed identifier 5 (btrfs(5)).
 (define %top-level-mount-options "subvolid=5")

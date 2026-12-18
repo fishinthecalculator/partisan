@@ -6,6 +6,7 @@
   #:use-module (partisan errors)
   #:use-module (partisan schema)
   #:use-module (partisan schema fields)
+  #:use-module (partisan schema summary)
   #:use-module (partisan storage)
   #:use-module (partisan runtime)
   #:use-module (partisan topology errors)
@@ -44,6 +45,7 @@
 (define-schema <layout> layout
   make-layout layout?
   layout-schema
+  #:summary layout-summary
 
   (version layout-version %integer
            "DSL version this layout was written against."
@@ -52,6 +54,11 @@
          "List of disk-selector records (one per physical or virtual disk in
 the layout)."
          (default '())))
+
+;; Return the cells 'parti explain' prints on SELF's heading line.
+(define (layout-summary self)
+  (list (summary-text '(version)
+                      (format #f "version ~a" (layout-version self)))))
 
 ;;;
 ;;; Layout traversal.

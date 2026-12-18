@@ -12,6 +12,7 @@
             schema-selector
             schema-fields
             schema-documentation
+            schema-summary
 
             schema-field
             schema-field?
@@ -48,7 +49,15 @@
 
   ;; Description of the schema.
   (documentation schema-documentation
-                 (default "")))
+                 (default ""))
+
+  ;; Procedure of one argument, an instance of the record type, returning
+  ;; the list of <summary-cell> records 'parti explain' prints on the
+  ;; instance's heading line, or #f for none.  Thunked so it may name a
+  ;; procedure defined after the define-schema form.
+  (summary schema-summary
+           (default #f)
+           (thunked)))
 
 (define-record-type* <schema-field> schema-field
   make-schema-field schema-field?
@@ -79,10 +88,14 @@
     "Define a record type and SCHEMA-NAME, the schema of its fields:
 
   (define-schema RECORD-TYPE-DESCRIPTOR CONSTRUCTOR MAKER PREDICATE
-                 SCHEMA-NAME
+                 SCHEMA-NAME [#:summary SUMMARY]
     (FIELD-NAME ACCESSOR TYPE-EXPRESSION DOCUMENTATION CLAUSE ...) ...)
 
 CLAUSE is @code{(default EXPR)}, @code{(thunked)} or @code{(example EXPR)}.
+
+SUMMARY evaluates to a procedure taking an instance and returning the list
+of @code{<summary-cell>} records, from @code{(partisan schema summary)},
+that @command{parti explain} prints on the instance's heading line.
 
 TYPE-EXPRESSION evaluates to a field-type record."
     (define record-clause-keywords '(default thunked))
@@ -194,20 +207,38 @@ TYPE-EXPRESSION evaluates to a field-type record."
               (map second built)
               (map third built)))
 
+    (define (build-definitions record-type-descriptor constructor maker
+                               predicate schema-name summary field-specs)
+      (receive (record-clauses schema-field-forms sanitiser-definitions)
+          (build-from-specs (clauses->list field-specs))
+        (with-syntax ((record-type-descriptor record-type-descriptor)
+                      (constructor constructor)
+                      (maker maker)
+                      (predicate predicate)
+                      (schema-name schema-name)
+                      (summary-expression summary)
+                      ((record-clause ...) record-clauses)
+                      ((schema-field-form ...) schema-field-forms)
+                      ((sanitiser-definition ...) sanitiser-definitions))
+          #'(begin
+              sanitiser-definition ...
+              (define-record-type* record-type-descriptor
+                constructor maker predicate
+                record-clause ...)
+              (define schema-name
+                (schema (record-type record-type-descriptor)
+                        (selector 'constructor)
+                        (fields (list schema-field-form ...))
+                        (summary summary-expression)))))))
+
     (syntax-case stx ()
       ((_ record-type-descriptor constructor maker predicate schema-name
+          #:summary summary field-spec ...)
+       (build-definitions #'record-type-descriptor #'constructor #'maker
+                          #'predicate #'schema-name #'summary
+                          #'(field-spec ...)))
+      ((_ record-type-descriptor constructor maker predicate schema-name
           field-spec ...)
-       (receive (record-clauses schema-field-forms sanitiser-definitions)
-           (build-from-specs (clauses->list #'(field-spec ...)))
-         (with-syntax (((record-clause ...) record-clauses)
-                       ((schema-field-form ...) schema-field-forms)
-                       ((sanitiser-definition ...) sanitiser-definitions))
-           #'(begin
-               sanitiser-definition ...
-               (define-record-type* record-type-descriptor
-                 constructor maker predicate
-                 record-clause ...)
-               (define schema-name
-                 (schema (record-type record-type-descriptor)
-                         (selector 'constructor)
-                         (fields (list schema-field-form ...)))))))))))
+       (build-definitions #'record-type-descriptor #'constructor #'maker
+                          #'predicate #'schema-name #'#f
+                          #'(field-spec ...))))))
