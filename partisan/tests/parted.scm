@@ -34,37 +34,15 @@
      (disk-image-size (* 256 (expt 2 20)))))
 
   (define test
-    (with-imported-modules '((gnu build marionette))
+    (with-imported-modules '((gnu build marionette)
+                             (partisan tests marionette))
       #~(begin
           (use-modules (srfi srfi-64)
                        (gnu build marionette)
-                       (ice-9 format))
+                       (partisan tests marionette))
 
           (define marionette
             (make-marionette (list #$vm)))
-
-          ;; Return #t when EXPRESSION, run by a new guile process of the
-          ;; guest whose load paths point at the system profile, exits
-          ;; with status 0.  The marionette's own REPL has no access to
-          ;; partisan's modules.
-          (define (guest-guile expression)
-            (marionette-eval
-             `(let ((profile "/run/current-system/profile"))
-                ;; #f when the guest guile was killed by a signal.
-                (eqv?
-                 0
-                 (status:exit-val
-                  (system* "env"
-                           (string-append "PATH=" profile "/bin:"
-                                          profile "/sbin")
-                           (string-append "GUILE_LOAD_PATH=" profile
-                                          "/share/guile/site/3.0")
-                           (string-append "GUILE_LOAD_COMPILED_PATH="
-                                          profile "/lib/guile/3.0/site-ccache")
-                           (string-append profile "/bin/guile")
-                           "--no-auto-compile" "-c"
-                           ,(format #f "~s" expression)))))
-             marionette))
 
           (define prelude
             '((use-modules (ice-9 exceptions)
@@ -92,48 +70,7 @@
                      (table-observation-partitions
                       (read-partition-table loop-path))))))
 
-          ;; Return #t when every expression of BODY, run in order after
-          ;; PRELUDE by a guest guile, returns true.  Each expression is
-          ;; logged with its value, or the exception it raised, to
-          ;; /tmp/guest-check.log, which is printed when one fails.
-          (define (guest-check . body)
-            (define ok?
-              (guest-guile
-               `(begin
-                  (use-modules (ice-9 popen) (ice-9 pretty-print))
-                  ,@prelude
-                  (define (check expression thunk)
-                    (define value
-                      (with-exception-handler
-                          (lambda (exception) (list 'raised exception))
-                        thunk
-                        #:unwind? #t))
-                    (define port (open-file "/tmp/guest-check.log" "a"))
-                    (set-port-encoding! port "UTF-8")
-                    (pretty-print (list expression '=> value) port)
-                    (close-port port)
-                    (match value
-                      (('raised _) #f)
-                      (_ value)))
-                  (exit (if (and ,@(map (lambda (expression)
-                                          `(check ',expression
-                                                  (lambda () ,expression)))
-                                        body))
-                            0 1)))))
-            (unless ok?
-              (display
-               (marionette-eval
-                '(begin
-                   (use-modules (ice-9 textual-ports))
-                   (if (file-exists? "/tmp/guest-check.log")
-                       (call-with-input-file "/tmp/guest-check.log"
-                         get-string-all #:encoding "UTF-8")
-                       "the guest guile logged nothing\n"))
-                marionette)))
-            (marionette-eval '(when (file-exists? "/tmp/guest-check.log")
-                                (delete-file "/tmp/guest-check.log"))
-                             marionette)
-            ok?)
+          (define guest-check (make-guest-check marionette prelude))
 
           (test-runner-current (system-test-runner #$output))
           (test-begin "parted")
