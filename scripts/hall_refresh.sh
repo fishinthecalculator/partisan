@@ -19,7 +19,7 @@ git checkout -- build-aux/test-driver.scm
 # Fix configure.ac: hall defaults to gnu but we are foreign
 sed -E -i 's/^(AM_INIT_AUTOMAKE\(\[.*) gnu (.*\]\))$/\1 foreign \2/' configure.ac
 
-# Fix configure.ac: require Guile-QuickCheck with the shrinking patch.
+# Fix configure.ac: require guile-quickcheck with the shrinking patch.
 sed -i 's|^GUILE_MODULE_REQUIRED(\[json\])$|&\n# The property tests need the shrinking patch in\n# .guix/patches/guile-quickcheck-shrinking.patch.\nGUILE_MODULE_REQUIRED_EXPORT([(quickcheck rng)], [make-rng-tape])|' configure.ac
 
 # Fix Makefile.am: add tests/fixtures to the test driver load path.
