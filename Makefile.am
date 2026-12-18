@@ -73,7 +73,8 @@ TESTS = tests/parted.scm \
         tests/types/btrfs.scm \
         tests/tools/util-linux.scm \
         tests/load.scm \
-        tests/explain.scm
+        tests/explain.scm \
+        tests/utils.scm
 
 TEST_EXTENSIONS = .scm
 SCM_LOG_DRIVER =                                \

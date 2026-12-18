@@ -103,7 +103,8 @@
                     (scheme-file "btrfs")))
                   (directory "tools" ((scheme-file "util-linux")))
                   (scheme-file "load")
-                  (scheme-file "explain")))))
+                  (scheme-file "explain")
+                  (scheme-file "utils")))))
         (programs ((directory "scripts" ((in-file "parti")))))
         (documentation ((markdown-file "README") (text-file "COPYING")))
         (infrastructure
